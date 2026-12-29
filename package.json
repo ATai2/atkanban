@@ -16,7 +16,7 @@
     "plugin",
     "workbench"
   ],
-  "author": "WorkBuddy",
+  "author": "ATai2",
   "license": "Apache-2.0",
   "devDependencies": {
     "@types/node": "^22.0.0",
