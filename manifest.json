@@ -1,0 +1,9 @@
+{
+  "id": "my-note-tools",
+  "name": "My Note Tools",
+  "version": "0.1.0",
+  "minAppVersion": "1.8.0",
+  "description": "Wraps selected text in Obsidian callouts.",
+  "author": "Your Name",
+  "isDesktopOnly": false
+}
