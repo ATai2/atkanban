@@ -83,12 +83,18 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
 
   private async activateView(): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(WORKBENCH_VIEW_TYPE);
-    if (existing.length) {
-      this.app.workspace.revealLeaf(existing[0]);
+    const existingLeaf = existing[0];
+    // 旧版本把工作台放在右侧栏；只有位于主编辑区（标签页）时才复用，否则迁移到主区域
+    const existingInMain = existingLeaf !== undefined && existingLeaf.getRoot() === this.app.workspace.rootSplit;
+    if (existingInMain) {
+      await this.app.workspace.revealLeaf(existingLeaf);
+      this.app.workspace.requestSaveLayout();
       return;
     }
-    const leaf = this.app.workspace.getRightLeaf(false);
-    if (leaf) await leaf.setViewState({ type: WORKBENCH_VIEW_TYPE, active: true });
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({ type: WORKBENCH_VIEW_TYPE, active: true });
+    await this.app.workspace.revealLeaf(leaf);
+    if (existingLeaf && !existingInMain) existingLeaf.detach();
     this.app.workspace.requestSaveLayout();
   }
 
