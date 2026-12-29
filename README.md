@@ -44,7 +44,7 @@ npm run build
 1. 将 `manifest.json` 中的 `id`、`name`、`description`、`author` 替换为正式信息。`id` 必须全局唯一且不能包含 `obsidian`，发布后不可修改。
 2. 确认 `minAppVersion` 为实际验证过的最低 Obsidian 版本；如插件使用 Node.js 或 Electron API，将 `isDesktopOnly` 设为 `true`。
 3. 提交并推送代码到公开 GitHub 仓库。
-4. 执行 `npm version 0.1.0`，同步 `package.json`、`manifest.json` 与 `versions.json` 并生成 tag；推送 tag 后 GitHub Actions 会自动构建并创建草稿 Release。
+4. 执行 `git tag 0.1.0 && git push origin 0.1.0` 推送首个版本 tag，GitHub Actions 会自动构建并创建草稿 Release。后续升级执行 `npm version patch`（或 `minor` / `major`），脚本会同步 `package.json`、`manifest.json` 与 `versions.json` 并生成新 tag。
 5. 在 GitHub 上将草稿 Release 发布，确认附件包含 `main.js`、`manifest.json`、`styles.css`。
 6. 登录 [community.obsidian.md](https://community.obsidian.md)，关联 GitHub 账号后提交插件；按自动审核提示修复问题。
 7. 首次上架后，后续更新只需推送新的版本 tag，无需重新提交目录条目。
