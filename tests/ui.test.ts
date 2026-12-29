@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { buildSnapshot } from "../src/kb/scope";
-import { detectCli } from "../src/cli/command";
 import { SessionSidebar } from "../src/views/SessionSidebar";
 import { ChatPane } from "../src/views/ChatPane";
 import { WorkbenchPane } from "../src/views/WorkbenchPane";
@@ -65,7 +64,7 @@ function makeEl(tag = "div"): any {
 const files = listMarkdown(VAULT);
 const contents = new Map(files.map((p) => [p, readFileSync(join(VAULT, p), "utf-8")]));
 const snapshot = buildSnapshot(files, { read: (path) => contents.get(path) ?? null });
-const cli = detectCli();
+const cli = { available: true, path: "/fake/codebuddy", version: "2.185.0", reason: "" };
 
 function makeSession(): ChatSession {
   return { id: "sess-1", title: "阻塞排查", time: "今天 21:30", cliSessionId: "", messages: [] };
