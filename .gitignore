@@ -2,5 +2,12 @@ node_modules/
 main.js
 *.js.map
 .DS_Store
-.obsidian/
 dist/
+coverage/
+
+# Test vault: keep notes and enabled-plugin list, ignore runtime state and built plugin copies
+.obsidian/workspace*.json
+.obsidian/app.json
+.obsidian/appearance.json
+.obsidian/core-plugins.json
+data/test-vault/.obsidian/plugins/

@@ -1,0 +1,11 @@
+filters:
+  - file.folder == "01_任务"
+views:
+  - type: table
+    name: 全部任务
+    order:
+      - file.name
+      - status
+      - project
+      - priority
+      - due

@@ -1,0 +1,302 @@
+import { ItemView, type WorkspaceLeaf } from "obsidian";
+import type { ChatSession, KbEntry, KbRef } from "../types";
+import type { WorkbenchHost } from "./host";
+import { ChatPane } from "./ChatPane";
+import { escapeHtml, SessionSidebar } from "./SessionSidebar";
+import { WorkbenchPane } from "./WorkbenchPane";
+
+export const WORKBENCH_VIEW_TYPE = "obsidian-workbench-view";
+
+const NAV_GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
+  { title: "驾驶舱", items: [["overview", "总览与预警"]] },
+  { title: "AI 工作入口", items: [["ai", "知识库 Agent 对话"]] },
+  {
+    title: "管理闭环 · 四模块",
+    items: [
+      ["tasks", "任务收口"],
+      ["projects", "项目跟进"],
+      ["knowledge", "资料归集"],
+      ["review", "成果复盘"],
+    ],
+  },
+  { title: "Obsidian 数据库（.base）", items: [["board", "任务看板"], ["topics", "选题库"]] },
+  {
+    title: "叙述文档（.md）",
+    items: [["doc-design", "方案-数据存储设计"], ["doc-decision", "决策-采用原生Bases"]],
+  },
+];
+
+function clock(): string {
+  const d = new Date();
+  return `今天 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function uid(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function normalizeSessions(raw: unknown): ChatSession[] {
+  if (!Array.isArray(raw) || !raw.length) return [];
+  return raw.map((s) => {
+    const item = s as ChatSession;
+    return {
+      ...item,
+      messages: (item.messages ?? []).map((m) => {
+        if (m.role === "agent" && (m.status === "streaming" || m.status === "queued")) {
+          m.status = "stopped";
+          (m.tools ?? []).forEach((t) => {
+            if (t.status === "running" || t.status === "queued") t.status = "stopped";
+          });
+        }
+        return m;
+      }),
+    };
+  });
+}
+
+export class WorkbenchView extends ItemView {
+  private sessions: ChatSession[] = [];
+  private activeId = "";
+  private currentView = "ai";
+  private sidebar!: SessionSidebar;
+  private chatPane!: ChatPane;
+  private workbenchPane!: WorkbenchPane;
+  private drawerEl!: HTMLElement;
+  private maskEl!: HTMLElement;
+
+  constructor(
+    leaf: WorkspaceLeaf,
+    private readonly host: WorkbenchHost,
+  ) {
+    super(leaf);
+  }
+
+  getViewType(): string {
+    return WORKBENCH_VIEW_TYPE;
+  }
+
+  getDisplayText(): string {
+    return "Obsidian 工作台";
+  }
+
+  getIcon(): string {
+    return "layout-dashboard";
+  }
+
+  async onOpen(): Promise<void> {
+    const root = this.containerEl.children[1] as HTMLElement;
+    root.empty();
+    root.addClass("wb-view");
+    root.innerHTML = [
+      '<aside class="wb-nav" data-role="nav"></aside>',
+      '<aside class="wb-sessions" data-role="sessions"></aside>',
+      '<main class="wb-main"><div class="wb-pane" data-role="ai-pane"></div><div class="wb-pane hidden" data-role="wb-pane"></div></main>',
+      '<div class="wb-drawer-mask hidden" data-role="mask"></div>',
+      '<div class="wb-drawer hidden" data-role="drawer"></div>',
+    ].join("");
+
+    this.renderNav(root.querySelector<HTMLElement>('[data-role="nav"]')!);
+    const sessions = normalizeSessions(this.host.loadSessions());
+    this.sessions = sessions.length ? sessions : [this.createSession("新对话")];
+    this.activeId = this.sessions[0].id;
+    this.save();
+
+    this.sidebar = new SessionSidebar(root.querySelector<HTMLElement>('[data-role="sessions"]')!, {
+      getSessions: () => this.sessions,
+      getActiveId: () => this.activeId,
+      select: (id) => this.selectSession(id),
+      create: () => this.createAndSwitch(),
+      rename: (id, title) => this.renameSession(id, title),
+      remove: (id) => this.removeSession(id),
+      clearCurrent: () => this.chatPane.clearCurrent(),
+      clearAll: () => this.clearAll(),
+    });
+
+    this.chatPane = new ChatPane(root.querySelector<HTMLElement>('[data-role="ai-pane"]')!, {
+      getSession: () => this.activeSession(),
+      getSnapshot: () => this.host.getSnapshot(),
+      getCliDetection: () => this.host.detectCli(),
+      runCli: (opts) => this.host.runCli(opts),
+      adoptDraft: (draft, token) => this.host.adoptDraft(draft, token),
+      onChange: () => this.saveAndRefreshSidebar(),
+      openRef: (ref) => this.openRef(ref),
+    });
+    const adapter = this.host.app.vault.adapter as { basePath?: string };
+    if (adapter.basePath) this.chatPane.setCwd(adapter.basePath);
+
+    this.workbenchPane = new WorkbenchPane(root.querySelector<HTMLElement>('[data-role="wb-pane"]')!, {
+      getSnapshot: () => this.host.getSnapshot(),
+      updateField: (ref, field, value) => this.updateField(ref, field, value),
+      openRef: (ref) => this.openRef(ref),
+      askAI: (ref) => this.askAI(ref),
+    });
+
+    this.maskEl = root.querySelector<HTMLElement>('[data-role="mask"]')!;
+    this.drawerEl = root.querySelector<HTMLElement>('[data-role="drawer"]')!;
+    this.maskEl.addEventListener("click", () => this.closeRef());
+    this.drawerEl.addEventListener("click", (ev) => {
+      const target = ev.target as HTMLElement;
+      if (target.closest('[data-act="close-drawer"]')) return this.closeRef();
+      const ask = target.closest<HTMLElement>("[data-drawer-ask]")?.dataset.drawerAsk;
+      if (ask) return this.askAI(ask);
+      const ref = target.closest<HTMLElement>("[data-drawer-ref]")?.dataset.drawerRef;
+      if (ref) return this.openRef(ref);
+    });
+
+    this.switchView("ai");
+  }
+
+  async onClose(): Promise<void> {
+    this.chatPane?.stop();
+    this.save();
+  }
+
+  private renderNav(nav: HTMLElement): void {
+    nav.innerHTML = '<div class="wb-brand"><div class="wb-brand-title">Obsidian 工作台</div><div class="wb-brand-sub">存储设计实例 · 本地知识库</div></div>' +
+      NAV_GROUPS.map((g) => '<div class="wb-nav-group"><div class="wb-nav-group-title">' + escapeHtml(g.title) + "</div>" +
+        g.items.map(([key, label]) => `<button class="wb-nav-item" data-view="${key}"><span class="wb-nav-dot"></span>${escapeHtml(label)}</button>`).join("") +
+        "</div>").join("") +
+      '<div class="wb-nav-group"><div class="wb-nav-group-title">目录与命名约定</div><div class="wb-dir-list">' +
+      "<span>00_Inbox/</span><span>00_项目/</span><span><b>00_数据库/</b> .base</span><span>00_复盘/</span>" +
+      "<span><b>01_任务/</b> 记录卡</span><span><b>02_知识条目/</b> 记录卡</span><span><b>03_选题/</b> 记录卡</span>" +
+      "<span><b>04_方案文档/</b> 叙述</span><span>_templates/</span></div></div>";
+
+    nav.addEventListener("click", (ev) => {
+      const view = (ev.target as HTMLElement).closest<HTMLElement>("[data-view]")?.dataset.view;
+      if (view) this.switchView(view);
+    });
+  }
+
+  private createSession(title = "新对话"): ChatSession {
+    return { id: uid("sess"), title, time: clock(), cliSessionId: "", messages: [] };
+  }
+
+  private activeSession(): ChatSession | undefined {
+    return this.sessions.find((s) => s.id === this.activeId);
+  }
+
+  private save(): void {
+    this.host.saveSessions(this.sessions);
+  }
+
+  private saveAndRefreshSidebar(): void {
+    this.save();
+    this.sidebar.render();
+  }
+
+  private createAndSwitch(): void {
+    this.chatPane.stop();
+    const s = this.createSession();
+    this.sessions.unshift(s);
+    this.activeId = s.id;
+    this.switchView("ai");
+    this.saveAndRefreshSidebar();
+  }
+
+  private selectSession(id: string): void {
+    if (id === this.activeId) return;
+    this.chatPane.stop();
+    this.activeId = id;
+    this.switchView("ai");
+    this.sidebar.render();
+    this.chatPane.render();
+  }
+
+  private renameSession(id: string, title: string): void {
+    const s = this.sessions.find((x) => x.id === id);
+    if (s) s.title = title;
+    this.saveAndRefreshSidebar();
+    if (this.currentView === "ai") this.chatPane.render();
+  }
+
+  private removeSession(id: string): void {
+    this.chatPane.stop();
+    this.sessions = this.sessions.filter((s) => s.id !== id);
+    if (!this.sessions.length) this.sessions.push(this.createSession());
+    if (this.activeId === id) this.activeId = this.sessions[0].id;
+    this.saveAndRefreshSidebar();
+    this.chatPane.render();
+  }
+
+  private clearAll(): void {
+    this.chatPane.stop();
+    this.sessions = [this.createSession()];
+    this.activeId = this.sessions[0].id;
+    this.switchView("ai");
+    this.saveAndRefreshSidebar();
+  }
+
+  switchView(view: string): void {
+    this.currentView = view === "ai" ? "ai" : view;
+    const root = this.containerEl.children[1] as HTMLElement;
+    const aiPane = root.querySelector<HTMLElement>('[data-role="ai-pane"]')!;
+    const wbPane = root.querySelector<HTMLElement>('[data-role="wb-pane"]')!;
+    const sess = root.querySelector<HTMLElement>('[data-role="sessions"]')!;
+    const nav = root.querySelector<HTMLElement>('[data-role="nav"]')!;
+    nav.querySelectorAll<HTMLElement>("[data-view]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === view);
+    });
+    if (view === "ai") {
+      sess.removeClass("hidden");
+      aiPane.removeClass("hidden");
+      wbPane.addClass("hidden");
+      this.sidebar?.render();
+      this.chatPane?.render();
+    } else {
+      sess.addClass("hidden");
+      aiPane.addClass("hidden");
+      wbPane.removeClass("hidden");
+      this.workbenchPane?.setView(view);
+    }
+  }
+
+  refresh(): void {
+    if (this.currentView === "ai") this.chatPane?.render();
+    else this.workbenchPane?.render();
+  }
+
+  private openRef(ref: string): void {
+    const snap = this.host.getSnapshot();
+    const entry: KbEntry | undefined = snap.byRef[ref] ?? snap.byPath[ref];
+    if (!entry) {
+      this.drawerEl.innerHTML = '<div class="wb-drawer-head"><div class="wb-drawer-title">未找到来源</div><button class="wb-btn" data-act="close-drawer">关闭</button></div>' +
+        `<div class="wb-mono">${escapeHtml(ref)}</div><div class="wb-warn">该引用不在只读白名单内，或对应文件已不存在。</div>`;
+      this.maskEl.removeClass("hidden");
+      this.drawerEl.removeClass("hidden");
+      return;
+    }
+    const fm = Object.entries(entry.frontmatter).slice(0, 10)
+      .map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(Array.isArray(v) ? v.join(", ") : v)}</td></tr>`).join("");
+    this.drawerEl.innerHTML = '<div class="wb-drawer-head"><div><div class="wb-drawer-title">' + escapeHtml(entry.title) +
+      '</div><div class="wb-mono">' + escapeHtml(entry.path) + '</div></div><button class="wb-btn" data-act="close-drawer">关闭</button></div>' +
+      '<div class="wb-drawer-section"><h3>frontmatter</h3><table class="wb-fm-table">' + fm + "</table></div>" +
+      '<div class="wb-drawer-section"><h3>正文</h3><div class="wb-body-text">' +
+      (entry.body ? escapeHtml(entry.body).replace(/\n/g, "<br>") : "（正文为空）") + "</div></div>" +
+      '<div class="wb-drawer-section"><button class="wb-btn primary" data-drawer-ask="' + escapeHtml(entry.ref) + '">就这条记录向 AI 提问</button></div>';
+    this.maskEl.removeClass("hidden");
+    this.drawerEl.removeClass("hidden");
+  }
+
+  private closeRef(): void {
+    this.maskEl.addClass("hidden");
+    this.drawerEl.addClass("hidden");
+  }
+
+  askAI(ref: string): void {
+    this.closeRef();
+    this.switchView("ai");
+    const snap = this.host.getSnapshot();
+    const entry: KbRef | undefined = ref ? (snap.byRef[ref] ?? snap.byPath[ref]) : undefined;
+    this.chatPane.setFocus(entry);
+    if (entry) {
+      this.chatPane.submit(`总结「${entry.title}」并说明关联`, { focus: entry });
+    }
+  }
+
+  private updateField(ref: string, field: string, value: string): void {
+    const snap = this.host.getSnapshot();
+    const entry = snap.byRef[ref] ?? snap.byPath[ref];
+    if (!entry) return;
+    void this.host.updateEntryField(entry.path, field, value);
+  }
+}

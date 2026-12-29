@@ -1,24 +1,28 @@
 {
   "name": "atkanban",
-  "version": "0.1.0",
-  "description": "Obsidian community plugin starter",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Obsidian 三栏融合工作台插件",
   "main": "main.js",
   "scripts": {
-    "dev": "node esbuild.config.mjs",
-    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs watch",
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
     "version": "node scripts/version-bump.mjs && git add manifest.json versions.json"
   },
   "keywords": [
     "obsidian",
-    "plugin"
+    "plugin",
+    "workbench"
   ],
-  "author": "Your Name",
+  "author": "WorkBuddy",
   "license": "Apache-2.0",
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "builtin-modules": "^3.3.0",
-    "esbuild": "^0.24.0",
-    "obsidian": "latest",
+    "esbuild": "^0.25.0",
+    "obsidian": "^1.16.0",
+    "tsx": "^4.19.0",
     "typescript": "^5.7.0"
   }
 }

@@ -1,53 +1,85 @@
-# My Note Tools
+# Obsidian Workbench Agent
 
-将选中的文本快速包装为 Obsidian callout 块，方便在笔记中标注重点。
+面向个人知识管理的 Obsidian 三栏融合工作台插件：把驾驶舱、AI 工作入口、任务 / 项目 / 资料 / 复盘管理、Obsidian Bases 视图与叙述文档收在同一个侧边视图里，并提供带来源约束的知识库 Agent 对话与 WorkBuddy CLI 任务执行能力。
+
+- 插件 ID：`atkanban`
+- 版本：`0.2.0`
+- 最低 Obsidian 版本：`1.9.0`
+- 仅支持桌面端（依赖本机 CLI 子进程与文件访问）
 
 ## 功能
 
-- 在命令面板运行 **Wrap selection in callout**，把当前选中的文本转换为 `> [!note]` 引用块。
-- 多行文本会自动为每一行添加 `>` 前缀，保持 Markdown 结构完整。
-- 未选中文本时给出提示，不修改笔记内容。
+- **三栏融合视图**：左栏固定菜单分组导航（驾驶舱、AI 工作入口、管理闭环四模块、数据库视图、叙述文档），中栏会话列表，右栏工作台或对话区，支持明暗主题与窄屏抽屉。
+- **驾驶舱与四模块**：展示总览与预警，围绕任务收口、项目跟进、资料归集、成果复盘提供筛选与字段维护。
+- **Obsidian 数据库视图**：读取测试库中的 `.base` 看板与条目数据，展示任务看板和选题库。
+- **知识库 Agent 对话**：基于只读白名单快照做检索、汇总、要点总结与问答；回答附可点击来源，依据不足或口径冲突时显式提示，不编造结论。
+- **草稿写入**：Agent 生成的任务草稿先落在对话中，二次确认令牌校验通过后才写入 `00_Inbox/`（目录可在设置中修改），不自动改写既有笔记。
+- **WorkBuddy CLI 任务**：可在设置中开启或关闭，调用本机 `codebuddy` 可执行文件执行任务，流式展示输出、退出码与耗时，支持中止。
+- **可替换的模型入口**：当前使用本地规则引擎，后续接入真实模型只需替换 `src/agent/responder.ts`。
 
-## 安装
+## 目录结构
 
-### 从社区插件安装
+```text
+.
+├── manifest.json、versions.json      插件清单与最低版本映射
+├── src/                              插件源码（views / kb / agent / cli）
+├── tests/                            契约、集成与 UI 测试（node:test + tsx）
+├── styles.css                        三栏工作台样式，颜色全部使用 Obsidian CSS 变量
+├── data/test-vault/                  示例知识库与测试夹具（也是手动验收用的库）
+├── docs/design/                      需求、系统设计、数据存储、AI 入口与 WBS 文档
+├── docs/prototype/                   交互原型（单文件 HTML）
+├── scripts/version-bump.mjs          发版时同步 manifest 与 versions.json
+└── .github/workflows/                CI 与 tag 触发的发布工作流
+```
 
-插件通过 Obsidian 社区目录审核后，可在 **设置 → 第三方插件 → 浏览** 中搜索 `My Note Tools` 并安装。
-
-### 手动安装
-
-1. 从 GitHub Release 下载 `main.js`、`manifest.json`、`styles.css`。
-2. 放入 `<Vault>/.obsidian/plugins/atkanban/`。
-3. 在 **设置 → 第三方插件** 中启用该插件。
+`main.js` 是构建产物，已被 `.gitignore` 忽略，仅在发布时作为 Release 附件上传。
 
 ## 本地开发
 
-前置条件：Node.js 18 及以上。
+前置条件：Node.js 22 及以上。
 
 ```bash
 npm install
-npm run dev
+npm run build     # 类型检查 + 生产构建，输出 main.js
+npm test          # 运行全部测试（测试在仓库根目录执行）
+npm run dev       # 监听源码变化并重新构建
 ```
 
-`npm run dev` 会监听 `src/main.ts` 变化并重新构建 `main.js`。在独立的测试库中启用插件，配合 Hot Reload 插件可自动加载最新构建产物。
+> 本机 npm 默认源失效时，安装依赖请追加 `--registry=https://registry.npmmirror.com`。
 
-生产构建：
+### 在测试库中加载
+
+构建后把产物同步到示例测试库：
 
 ```bash
-npm run build
+mkdir -p data/test-vault/.obsidian/plugins/atkanban
+cp main.js manifest.json styles.css data/test-vault/.obsidian/plugins/atkanban/
 ```
 
-该命令会先执行 TypeScript 类型检查，再输出未包含 sourcemap 的 `main.js`。
+用 Obsidian 打开 `data/test-vault`，在 **设置 → 第三方插件** 开启社区插件并启用 **Obsidian Workbench Agent**。也可以在命令面板执行 **打开三栏工作台与 AI 对话**。
+
+## 隐私与权限说明
+
+- 插件默认完全离线，不包含网络请求代码、遥测或广告。
+- 仅当用户在设置中启用 **启用 WorkBuddy CLI 任务** 并主动发起任务时，才会通过子进程调用本机 `codebuddy` 可执行文件；该路径可由用户自行修改。
+- 只在用户确认后写入知识库，且写入范围受白名单与字段校验约束。
+- 会话历史与插件设置保存在本机 Obsidian 插件数据目录，不随仓库分发。
+
+## 文档
+
+- [需求文档](docs/design/需求文档.md)
+- [系统设计文档](docs/design/系统设计文档.md)
+- [数据存储设计方案](docs/design/数据存储设计方案.md)
+- [AI 工作入口设计方案](docs/design/AI工作入口设计方案.md)
+- [任务规划与 WBS](docs/design/任务规划与WBS.md)
+- [交互原型](docs/prototype/工作台界面原型.html)
 
 ## 发布
 
-1. 将 `manifest.json` 中的 `id`、`name`、`description`、`author` 替换为正式信息。`id` 必须全局唯一且不能包含 `obsidian`，发布后不可修改。
-2. 确认 `minAppVersion` 为实际验证过的最低 Obsidian 版本；如插件使用 Node.js 或 Electron API，将 `isDesktopOnly` 设为 `true`。
-3. 提交并推送代码到公开 GitHub 仓库。
-4. 执行 `git tag 0.1.0 && git push origin 0.1.0` 推送首个版本 tag，GitHub Actions 会自动构建并创建草稿 Release。后续升级执行 `npm version patch`（或 `minor` / `major`），脚本会同步 `package.json`、`manifest.json` 与 `versions.json` 并生成新 tag。
-5. 在 GitHub 上将草稿 Release 发布，确认附件包含 `main.js`、`manifest.json`、`styles.css`。
-6. 登录 [community.obsidian.md](https://community.obsidian.md)，关联 GitHub 账号后提交插件；按自动审核提示修复问题。
-7. 首次上架后，后续更新只需推送新的版本 tag，无需重新提交目录条目。
+1. 首次提交前确认 `manifest.json` 的 `id`（已固定为 `atkanban`，发布后不可改）、`name`、`description`、`author`。
+2. 推送 `main` 后，`.github/workflows/ci.yml` 会自动执行类型检查、测试与构建。
+3. 发布新版本执行 `npm version patch`（或 `minor` / `major`），`scripts/version-bump.mjs` 会同步 `package.json`、`manifest.json`、`versions.json` 并生成 tag；推送 tag 后 `.github/workflows/release.yml` 会构建、运行测试并创建草稿 Release。
+4. 在 GitHub 上检查草稿 Release 的 `main.js`、`manifest.json`、`styles.css` 后发布，再到 [community.obsidian.md](https://community.obsidian.md) 提交插件。
 
 ## 许可
 
