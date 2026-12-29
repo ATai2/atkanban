@@ -17,7 +17,7 @@
 ### 手动安装
 
 1. 从 GitHub Release 下载 `main.js`、`manifest.json`、`styles.css`。
-2. 放入 `<Vault>/.obsidian/plugins/my-note-tools/`。
+2. 放入 `<Vault>/.obsidian/plugins/atkanban/`。
 3. 在 **设置 → 第三方插件** 中启用该插件。
 
 ## 本地开发

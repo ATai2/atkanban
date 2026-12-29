@@ -1,5 +1,5 @@
 {
-  "name": "my-note-tools",
+  "name": "atkanban",
   "version": "0.1.0",
   "description": "Obsidian community plugin starter",
   "main": "main.js",
