@@ -252,6 +252,37 @@ export const PI_EXTENSION_SOURCE = String.raw`export default function (pi) {
     }
   }
 
+  async function requestNativeApproval(toolName, input, toolCallId) {
+    var base = process.env.ATKANBAN_BRIDGE_URL;
+    var token = process.env.ATKANBAN_BRIDGE_TOKEN;
+    if (!base || !token) {
+      return { allow: false, reason: "本地权限桥未配置，无法确认工具调用：" + toolName };
+    }
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 330000);
+    try {
+      var response = await fetch(base + "/approve", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + token
+        },
+        body: JSON.stringify({ toolName: toolName, args: input || {}, toolCallId: toolCallId }),
+        signal: controller.signal
+      });
+      var data = {};
+      try { data = await response.json(); } catch (e) { data = {}; }
+      if (!response.ok) {
+        return { allow: false, reason: data && (data.reason || data.error) ? (data.reason || data.error) : "权限校验失败 HTTP " + response.status };
+      }
+      return { allow: data.allow === true, reason: data.reason || "" };
+    } catch (err) {
+      return { allow: false, reason: "权限确认失败：" + (err && err.message ? err.message : String(err)) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   for (var d = 0; d < defs.length; d += 1) {
     (function (def) {
       pi.registerTool({
@@ -270,25 +301,32 @@ export const PI_EXTENSION_SOURCE = String.raw`export default function (pi) {
 
   pi.on("tool_call", async function (event) {
     var name = String(event && event.toolName ? event.toolName : "");
-    var def = allowed[name];
-    if (!def) {
-      return { block: true, reason: "仅允许知识库受控读写工具，已拒绝工具：" + name };
-    }
     var input = event && event.input && typeof event.input === "object" ? event.input : {};
-    if (name === "kb_delete") {
-      if (Array.isArray(input.paths) || Array.isArray(input.path) || input.all === true || input.batch === true) {
-        return { block: true, reason: "禁止批量删除；删除工具一次只能处理一条笔记" };
+    var toolCallId = event && typeof event.toolCallId === "string" ? event.toolCallId : "";
+    var def = allowed[name];
+    if (def) {
+      if (name === "kb_delete") {
+        if (Array.isArray(input.paths) || Array.isArray(input.path) || input.all === true || input.batch === true) {
+          return { block: true, reason: "禁止批量删除；删除工具一次只能处理一条笔记" };
+        }
       }
-    }
-    var pathKeys = ["path", "file", "to", "newPath", "targetPath", "dir", "directory"];
-    for (var p = 0; p < pathKeys.length; p += 1) {
-      var key = pathKeys[p];
-      if (isBadPath(input[key])) {
-        return { block: true, reason: "路径越界，拒绝访问：" + String(input[key]) };
+      var pathKeys = ["path", "file", "to", "newPath", "targetPath", "dir", "directory"];
+      for (var p = 0; p < pathKeys.length; p += 1) {
+        var key = pathKeys[p];
+        if (isBadPath(input[key])) {
+          return { block: true, reason: "路径越界，拒绝访问：" + String(input[key]) };
+        }
       }
+      // Path whitelist and KB write confirmation run in the plugin bridge.
+      return undefined;
     }
-    // Path whitelist and write confirmation run in the plugin bridge, which
-    // renders the approval card and blocks until the user decides.
+    // Native pi tools (read/write/edit/bash/grep/find/ls), MCP and extension
+    // tools are allowed to run subject to the session permission mode. The
+    // plugin bridge owns approval, previews and read-only/full-access policy.
+    var decision = await requestNativeApproval(name, input, toolCallId);
+    if (!decision.allow) {
+      return { block: true, reason: decision.reason || "工具调用被权限设置拒绝" };
+    }
     return undefined;
   });
 }

@@ -764,12 +764,16 @@ test("ui: composer permission control cycles and persists session mode", () => {
   assert.equal(session.toolPermissionMode, "auto-edit");
   assert.equal(permissionBtn.textContent, "权限：自动编辑");
   (pane as unknown as { cyclePermission(): void }).cyclePermission();
+  assert.equal(session.toolPermissionMode, "full-access");
+  assert.equal(permissionBtn.textContent, "权限：完全允许");
+  assert.ok(permissionBtn.classList.contains("full-access"));
+  (pane as unknown as { cyclePermission(): void }).cyclePermission();
   assert.equal(session.toolPermissionMode, "read-only");
   assert.equal(permissionBtn.textContent, "权限：只读");
   assert.ok(permissionBtn.classList.contains("read-only"));
   (pane as unknown as { cyclePermission(): void }).cyclePermission();
   assert.equal(session.toolPermissionMode, "ask");
-  assert.ok(saves >= 3);
+  assert.ok(saves >= 4);
 });
 
 test("ui: agent tool loop renders approval card, allows via click and persists audit", async () => {
@@ -841,7 +845,7 @@ test("ui: agent tool loop renders approval card, allows via click and persists a
   const html = el.querySelector('[data-role="messages"]').innerHTML;
   assert.ok(html.includes('class="wb-approval-card"'));
   assert.ok(html.includes('role="alertdialog"'));
-  assert.ok(html.includes('aria-label="工具写入确认：kb.update_fields"'));
+  assert.ok(html.includes('aria-label="工具调用确认：kb.update_fields"'));
   assert.ok(html.includes('data-approval-allow="call-1"'));
   assert.ok(html.includes('data-approval-deny="call-1"'));
   assert.ok(html.includes("更新字段"));

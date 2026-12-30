@@ -2749,6 +2749,11 @@
   border-color: color-mix(in srgb, var(--wb-accent) 40%, transparent);
   color: var(--wb-accent);
 }
+.wb-view button.wb-permission-btn.full-access {
+  background: var(--wb-tint-danger);
+  border-color: color-mix(in srgb, var(--wb-danger) 40%, transparent);
+  color: var(--wb-danger);
+}
 .wb-approval-card .wb-approval-actions .wb-btn:focus-visible,
 .wb-view button.wb-tool-path:focus-visible {
   outline: 2px solid var(--wb-accent);

@@ -64,6 +64,33 @@ describe("loopback tool bridge", () => {
     });
     assert.equal(missingName.status, 400);
 
+    bridge.registerApproval(token, async (req) => ({
+      allow: req.toolName === "read",
+      reason: req.toolName === "read" ? "" : `blocked ${req.toolName}`,
+    }));
+    const approved = await fetch(`${info.url}/approve`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ toolName: "read", args: { path: "README.md" }, toolCallId: "call-n1" }),
+    });
+    assert.equal(approved.status, 200);
+    const approvedPayload = await approved.json() as Record<string, any>;
+    assert.equal(approvedPayload.allow, true);
+    const deniedNative = await fetch(`${info.url}/approve`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ toolName: "bash", args: { command: "ls" } }),
+    });
+    const deniedPayload = await deniedNative.json() as Record<string, any>;
+    assert.equal(deniedPayload.allow, false);
+    assert.match(deniedPayload.reason, /blocked bash/);
+    const missingNative = await fetch(`${info.url}/approve`, {
+      method: "POST",
+      headers: { Authorization: "Bearer wrong" },
+      body: JSON.stringify({ toolName: "read", args: {} }),
+    });
+    assert.equal(missingNative.status, 401);
+
     bridge.registerToken("throws", async () => {
       throw new Error("handler exploded");
     });
@@ -90,7 +117,7 @@ describe("loopback tool bridge", () => {
 });
 
 describe("bundled pi extension", () => {
-  it("registers all 10 KB tools with provider-safe names and no bash/MCP/network tools", async () => {
+  it("registers all 10 KB tools and routes native pi tools through bridge approval", async () => {
     const source = PI_EXTENSION_SOURCE;
     for (const name of AGENT_TOOL_NAMES) {
       const providerName = providerToolName(name);
@@ -129,6 +156,7 @@ describe("bundled pi extension", () => {
       const toolCall = events.get("tool_call")![0];
       const blockedUnknown = await toolCall({ toolName: "bash", input: { command: "ls" } });
       assert.equal(blockedUnknown.block, true);
+      assert.match(blockedUnknown.reason, /权限桥未配置/);
       const blockedPath = await toolCall({ toolName: "kb_update_fields", input: { path: "../outside.md" } });
       assert.equal(blockedPath.block, true);
       assert.match(blockedPath.reason, /路径越界/);
@@ -150,6 +178,10 @@ describe("bundled pi extension", () => {
         }
         return { ok: false, status: "denied", text: "用户拒绝执行，未修改任何文件。", error: "用户拒绝执行，未修改任何文件。", path: "02_任务/a.md" };
       });
+      bridge.registerApproval(token, async (request) => {
+        if (request.toolName === "read") return { allow: true, reason: "" };
+        return { allow: false, reason: `用户拒绝执行 ${request.toolName}` };
+      });
       const previousUrl = process.env.ATKANBAN_BRIDGE_URL;
       const previousToken = process.env.ATKANBAN_BRIDGE_TOKEN;
       process.env.ATKANBAN_BRIDGE_URL = info.url;
@@ -167,6 +199,13 @@ describe("bundled pi extension", () => {
         assert.equal(deniedResult.isError, true);
         assert.match(deniedResult.content[0].text, /拒绝执行/);
         assert.equal(deniedResult.details.status, "denied");
+        const nativeRead = await toolCall({ toolName: "read", input: { path: "README.md" }, toolCallId: "call-n1" });
+        assert.equal(nativeRead, undefined);
+        const nativeBash = await toolCall({ toolName: "bash", input: { command: "ls" }, toolCallId: "call-n2" });
+        assert.equal(nativeBash.block, true);
+        assert.match(nativeBash.reason, /用户拒绝执行 bash/);
+        const nativeWrite = await toolCall({ toolName: "write", input: { path: "note.md", content: "x" }, toolCallId: "call-n3" });
+        assert.equal(nativeWrite.block, true);
       } finally {
         if (previousUrl === undefined) delete process.env.ATKANBAN_BRIDGE_URL;
         else process.env.ATKANBAN_BRIDGE_URL = previousUrl;

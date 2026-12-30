@@ -16,6 +16,19 @@ export interface BridgeToolRequest {
 
 export type BridgeToolHandler = (request: BridgeToolRequest) => Promise<AgentToolResult>;
 
+export interface BridgeApprovalRequest {
+  toolName: string;
+  args: Record<string, unknown>;
+  toolCallId?: string;
+}
+
+export interface BridgeApprovalResponse {
+  allow: boolean;
+  reason?: string;
+}
+
+export type BridgeApprovalHandler = (request: BridgeApprovalRequest) => Promise<BridgeApprovalResponse>;
+
 export interface BridgeStartInfo {
   url: string;
   port: number;
@@ -72,6 +85,7 @@ export function generateBridgeToken(): string {
 export class ToolBridge {
   private server: Server | null = null;
   private handlers = new Map<string, BridgeToolHandler>();
+  private approvals = new Map<string, BridgeApprovalHandler>();
   private info: BridgeStartInfo | null = null;
   private readonly maxBodyBytes: number;
 
@@ -98,8 +112,14 @@ export class ToolBridge {
     this.handlers.set(token, handler);
   }
 
+  registerApproval(token: string, handler: BridgeApprovalHandler): void {
+    if (!token) throw new Error("桥会话令牌不能为空");
+    this.approvals.set(token, handler);
+  }
+
   unregisterToken(token: string): void {
     this.handlers.delete(token);
+    this.approvals.delete(token);
   }
 
   async start(): Promise<BridgeStartInfo> {
@@ -136,6 +156,7 @@ export class ToolBridge {
     this.server = null;
     this.info = null;
     this.handlers.clear();
+    this.approvals.clear();
     if (!server) return;
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
@@ -145,7 +166,7 @@ export class ToolBridge {
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    if (url.pathname !== "/tool") {
+    if (url.pathname !== "/tool" && url.pathname !== "/approve") {
       json(res, 404, { ok: false, status: "error", text: "未找到本地桥端点", error: "not found" });
       return;
     }
@@ -154,8 +175,14 @@ export class ToolBridge {
       return;
     }
     const token = bearerToken(req);
-    const handler = token ? this.handlers.get(token) : undefined;
-    if (!token || !handler) {
+    if (!token) {
+      json(res, 401, { ok: false, status: "denied", text: "未授权或会话令牌无效", error: "unauthorized" });
+      return;
+    }
+    const isApprove = url.pathname === "/approve";
+    const handler = isApprove ? undefined : this.handlers.get(token);
+    const approvalHandler = isApprove ? this.approvals.get(token) : undefined;
+    if ((isApprove && !approvalHandler) || (!isApprove && !handler)) {
       json(res, 401, { ok: false, status: "denied", text: "未授权或会话令牌无效", error: "unauthorized" });
       return;
     }
@@ -174,18 +201,33 @@ export class ToolBridge {
       return;
     }
     const payload = (parsed && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>;
-    const name = typeof payload.name === "string" ? payload.name.trim() : "";
-    if (!name) {
-      json(res, 400, { ok: false, status: "error", text: "缺少工具名 name", error: "invalid request" });
-      return;
-    }
     const args =
       payload.args && typeof payload.args === "object" && !Array.isArray(payload.args)
         ? (payload.args as Record<string, unknown>)
         : {};
     const toolCallId = typeof payload.toolCallId === "string" ? payload.toolCallId : undefined;
+    if (isApprove) {
+      const toolName = typeof payload.toolName === "string" ? payload.toolName.trim() : "";
+      if (!toolName) {
+        json(res, 400, { ok: false, status: "error", text: "缺少工具名 toolName", error: "invalid request" });
+        return;
+      }
+      try {
+        const decision = await approvalHandler!({ toolName, args, toolCallId });
+        json(res, 200, { ok: true, allow: decision.allow === true, reason: decision.reason ?? "" });
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        json(res, 200, { ok: false, allow: false, reason: `工具权限校验异常：${reason}`, error: reason });
+      }
+      return;
+    }
+    const name = typeof payload.name === "string" ? payload.name.trim() : "";
+    if (!name) {
+      json(res, 400, { ok: false, status: "error", text: "缺少工具名 name", error: "invalid request" });
+      return;
+    }
     try {
-      const result = await handler({ name, args, toolCallId });
+      const result = await handler!({ name, args, toolCallId });
       json(res, 200, result);
     } catch (err) {
       json(res, 200, {

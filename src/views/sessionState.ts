@@ -6,7 +6,10 @@ export function normalizeSessions(raw: unknown): ChatSession[] {
   return raw.map((s) => {
     const item = s as ChatSession;
     const permission =
-      item.toolPermissionMode === "read-only" || item.toolPermissionMode === "auto-edit" || item.toolPermissionMode === "ask"
+      item.toolPermissionMode === "read-only" ||
+      item.toolPermissionMode === "auto-edit" ||
+      item.toolPermissionMode === "full-access" ||
+      item.toolPermissionMode === "ask"
         ? item.toolPermissionMode
         : "ask";
     return {

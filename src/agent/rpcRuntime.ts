@@ -39,21 +39,18 @@ export interface AgentRpcArgsOptions {
   systemPrompt?: string;
 }
 
-/** Builds the argv for the constrained Agent RPC runtime. */
+/** Builds the argv for the Agent RPC runtime with pi's native tools enabled. */
 export function buildAgentRpcArgs(options: AgentRpcArgsOptions): string[] {
   const cliPath = options.cliPath?.trim() || DEFAULT_CLI_PATH;
   const args = [
     cliPath,
     "--mode",
     "rpc",
-    "--no-extensions",
     "--extension",
     options.extensionPath,
-    "--no-mcp",
-    "--no-builtin-tools",
-    "--no-skills",
-    "--no-context-files",
-    "--no-prompt-templates",
+    // Native pi built-in tools: defaults read/bash/edit/write plus grep/find/ls.
+    "--tools",
+    "+grep,+find,+ls",
     "--thinking",
     "off",
   ];

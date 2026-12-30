@@ -88,7 +88,7 @@ export type ApprovalDecision = "allow" | "deny" | "timeout" | "cancelled";
 
 export interface ToolApprovalRequest {
   toolCallId: string;
-  name: ToolName;
+  name: string;
   operation: string;
   path?: string;
   targetPath?: string;
@@ -301,13 +301,15 @@ export class AgentToolExecutor {
   ): Promise<AgentToolResult | null> {
     if (ctx.permissionMode === "read-only") {
       return fail(
-        `当前为只读模式，写操作 ${name} 被阻止；请切换为「询问」或「自动编辑」后再试。`,
+        `当前为只读模式，写操作 ${name} 被阻止；请切换为「询问」「自动编辑」或「完全允许」后再试。`,
         "denied",
         { operation, path: details.path, targetPath: details.targetPath, preview: details.preview },
       );
     }
+    if (ctx.permissionMode === "full-access") return null;
     const needsConfirm =
-      ctx.permissionMode === "ask" || name === "kb.move" || name === "kb.delete";
+      ctx.permissionMode === "ask" ||
+      (ctx.permissionMode === "auto-edit" && (name === "kb.move" || name === "kb.delete"));
     if (!needsConfirm) return null;
     const request: ToolApprovalRequest = {
       toolCallId: ctx.toolCallId ?? `tool-${Date.now().toString(36)}`,

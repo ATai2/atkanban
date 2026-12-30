@@ -96,7 +96,7 @@ async function startClient(overrides: Partial<ConstructorParameters<typeof PiRpc
 }
 
 describe("pi RPC adapter", () => {
-  it("builds constrained RPC args without built-in tools, MCP or extensions discovery", () => {
+  it("builds RPC args with native pi tools enabled and no compensating no-tool flags", () => {
     const args = buildAgentRpcArgs({
       cliPath: "/opt/pi",
       extensionPath: "/plugin/ext.js",
@@ -104,16 +104,19 @@ describe("pi RPC adapter", () => {
       systemPrompt: "系统提示",
     });
     assert.equal(args[0], "/opt/pi");
-    for (const flag of ["--mode", "rpc", "--no-extensions", "--extension", "--no-mcp", "--no-builtin-tools", "--no-skills", "--no-context-files", "--no-prompt-templates", "--session-id", "--system-prompt"]) {
+    for (const flag of ["--mode", "rpc", "--extension", "--tools", "--session-id", "--system-prompt"]) {
       assert.ok(args.includes(flag), `missing ${flag}`);
+    }
+    for (const flag of ["--no-extensions", "--no-mcp", "--no-builtin-tools", "--no-skills", "--no-context-files", "--no-prompt-templates"]) {
+      assert.ok(!args.includes(flag), `unexpected ${flag}`);
     }
     assert.equal(args[args.indexOf("--mode") + 1], "rpc");
     assert.equal(args[args.indexOf("--extension") + 1], "/plugin/ext.js");
+    assert.equal(args[args.indexOf("--tools") + 1], "+grep,+find,+ls");
     assert.equal(args[args.indexOf("--session-id") + 1], "atkanban-agent-sess-1");
     assert.equal(args[args.indexOf("--system-prompt") + 1], "系统提示");
     const noSession = buildAgentRpcArgs({ extensionPath: "/plugin/ext.js" });
     assert.ok(noSession.includes("--no-session"));
-    assert.ok(!noSession.includes("--tools"));
   });
 
   it("spawns with safe env plus bridge variables and completes get_state handshake", async () => {

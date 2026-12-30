@@ -60,21 +60,30 @@ const TOOL_ICON: Record<string, string> = {
   "cli.run": "$",
   "draft.create": "D",
   "model.answer": "M",
+  read: "R",
+  write: "W",
+  edit: "E",
+  bash: "$",
+  powershell: "$",
+  grep: "G",
+  find: "F",
+  ls: "L",
 };
 
 const PERMISSION_LABELS: Record<ToolPermissionMode, string> = {
   "read-only": "只读",
   ask: "询问",
   "auto-edit": "自动编辑",
+  "full-access": "完全允许",
 };
 
-const PERMISSION_CYCLE: readonly ToolPermissionMode[] = ["ask", "auto-edit", "read-only"];
+const PERMISSION_CYCLE: readonly ToolPermissionMode[] = ["ask", "auto-edit", "full-access", "read-only"];
 
 const DEFAULT_APPROVAL_TIMEOUT_MS = 5 * 60 * 1000;
 
 export function sessionPermissionMode(session: ChatSession | undefined): ToolPermissionMode {
   const mode = session?.toolPermissionMode;
-  return mode === "read-only" || mode === "auto-edit" || mode === "ask" ? mode : "ask";
+  return mode === "read-only" || mode === "auto-edit" || mode === "full-access" || mode === "ask" ? mode : "ask";
 }
 
 function permissionLabel(mode: ToolPermissionMode): string {
@@ -587,6 +596,7 @@ export class ChatPane {
       permissionBtn.setAttribute("aria-label", `工具权限：${permissionLabel(permission)}`);
       permissionBtn.classList.toggle("read-only", permission === "read-only");
       permissionBtn.classList.toggle("auto-edit", permission === "auto-edit");
+      permissionBtn.classList.toggle("full-access", permission === "full-access");
       permissionBtn.disabled = this.running;
     }
     ta.placeholder = this.running ? "正在生成回复，可点击「停止」中止…" : "输入任务，回车发送；Shift+Enter 换行";
@@ -652,7 +662,7 @@ export class ChatPane {
         (t.targetPath ? `<span class="wb-approval-arrow">→</span><button type="button" class="wb-link" data-open-path="${escapeHtml(t.targetPath)}">${escapeHtml(t.targetPath)}</button>` : "") +
         "</div>"
       : "";
-    return `<div class="wb-approval-card" data-approval-card="${escapeHtml(t.id)}" role="alertdialog" aria-modal="false" aria-label="工具写入确认：${escapeHtml(t.name)}">` +
+    return `<div class="wb-approval-card" data-approval-card="${escapeHtml(t.id)}" role="alertdialog" aria-modal="false" aria-label="工具调用确认：${escapeHtml(t.name)}">` +
       `<div class="wb-approval-head"><strong>${escapeHtml(t.name)}</strong><span>${escapeHtml(t.operation || "写入")}</span></div>` +
       targetHtml +
       fieldsHtml +
@@ -1161,13 +1171,15 @@ export class ChatPane {
     const startedAt = new Map<string, number>();
     const sourcePaths = new Set<string>();
     const changed: Array<{ operation: string; path: string; targetPath?: string }> = [];
-    const writeNames: readonly ToolName[] = [
+    const writeNames: readonly string[] = [
       "kb.create",
       "kb.update_fields",
       "kb.append",
       "kb.edit",
       "kb.move",
       "kb.delete",
+      "write",
+      "edit",
     ];
     let lastRender = 0;
     const scheduleRender = (force = false): void => {
@@ -1200,7 +1212,7 @@ export class ChatPane {
         detail: "",
         error: "",
       };
-      const path = argsPath(argsObj, ["path", "file"]);
+      const path = argsPath(argsObj, ["path", "file", "file_path"]);
       const target = argsPath(argsObj, ["to", "newPath", "targetPath"]);
       if (path) tool.path = path;
       if (target) tool.targetPath = target;
@@ -1251,7 +1263,7 @@ export class ChatPane {
           const tool = ensureTool(event.id, event.name, event.argsText || "{}", event.args);
           tool.status = this.pendingApproval?.toolId === event.id ? "awaiting_approval" : "running";
           startedAt.set(event.id, Date.now());
-          const pathValue = argsPath(event.args, ["path", "file"]);
+          const pathValue = argsPath(event.args, ["path", "file", "file_path"]);
           const targetValue = argsPath(event.args, ["to", "newPath", "targetPath"]);
           if (pathValue) {
             tool.path = pathValue;
@@ -1282,7 +1294,7 @@ export class ChatPane {
           let status: ToolStatus = valid.includes(rawStatus as ToolStatus)
             ? (rawStatus as ToolStatus)
             : event.isError
-              ? "error"
+              ? (tool.status === "denied" ? "denied" : "error")
               : "success";
           if (event.isError && status === "success") status = "error";
           const since = startedAt.get(event.id);

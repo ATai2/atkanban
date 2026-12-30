@@ -11,7 +11,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { ChatTurn, KbRef, ToolPermissionMode } from "../types";
 import { DEFAULT_SCOPE } from "../types";
-import { ToolBridge, generateBridgeToken, type BridgeToolHandler } from "./bridge";
+import { ToolBridge, generateBridgeToken, type BridgeApprovalHandler, type BridgeToolHandler } from "./bridge";
 import { PI_EXTENSION_SOURCE } from "./extension";
 import type { AgentToolResult, AgentToolRunContext, ApprovalDecision, ToolApprovalRequest } from "./kbTools";
 import { AGENT_WRITE_TOOLS } from "./kbTools";
@@ -26,20 +26,77 @@ import {
 } from "./rpcRuntime";
 
 const PERMISSION_LABELS: Record<ToolPermissionMode, string> = {
-  "read-only": "只读（禁止所有写入）",
-  ask: "询问（每次写入前需要用户确认）",
-  "auto-edit": "自动编辑（白名单内创建/编辑/追加自动执行，移动/删除仍需确认）",
+  "read-only": "只读（仅允许读取类工具，禁止写入与命令执行）",
+  ask: "询问（读取自动放行；写入、编辑与命令执行前需用户确认）",
+  "auto-edit": "自动编辑（白名单内知识库写入与原生 write/edit 自动执行，命令与移动/删除仍需确认）",
+  "full-access": "完全允许（所有工具自动执行，无需确认）",
 };
 
 export const AGENT_SYSTEM_PROMPT = [
-  "你是 Obsidian 个人知识库工作助手，只能通过提供给你的知识库工具读写白名单目录内的 Markdown 笔记。",
+  "你是 Obsidian 个人知识库与文件工作助手，可以使用 pi 原生工具（read、write、edit、bash、grep、find、ls）以及知识库工具（kb_*）。",
   "工具名使用下划线形式，对应关系为：kb_list_scope=kb.list_scope、kb_search=kb.search、kb_read=kb.read、kb_aggregate=kb.aggregate、kb_create=kb.create、kb_update_fields=kb.update_fields、kb_append=kb.append、kb_edit=kb.edit、kb_move=kb.move、kb_delete=kb.delete。",
-  "先固定范围再读取：优先使用 kb_list_scope / kb_search / kb_read 了解真实内容；修改既有笔记前先读取目标。修改 frontmatter 使用 kb_update_fields，仅改需要的字段；追加正文用 kb_append；替换片段用 kb_edit。",
-  "只能在当前 vault 的白名单目录内操作；绝对路径、.. 穿越、.obsidian、插件数据、vault 外路径、符号链接逃逸、终端/bash、MCP 与网络访问都会被工具层拒绝。禁止批量删除；删除仅移至回收站。",
-  "每次写入可能等待用户确认；工具返回被拒绝、超时、失败或已停止时，必须如实说明操作未执行及原因，严禁声称已成功写入或编造路径。",
+  "优先使用 kb_* 工具管理白名单知识库记录卡（保持模板、稳定 id 与 frontmatter 安全）；需要自由编辑任意文件、终端命令、全局搜索或读取其他路径时，直接使用原生工具。修改既有笔记前先读取目标。",
+  "kb_* 工具仅允许在白名单目录内操作，禁止批量删除，删除仅移至回收站；原生工具可以按权限模式访问 vault 内外的文件与执行命令，但写入或执行前可能等待用户确认。",
+  "工具调用会根据会话权限模式（只读/询问/自动编辑/完全允许）自动执行或等待用户确认；工具返回被拒绝、超时、失败或已停止时，必须如实说明未执行及原因，严禁声称已成功写入或编造路径。",
   "写入成功后用简洁中文汇总新增/修改/移动的文件路径与操作；引用知识库资料时给出真实路径，资料不足时明确说明依据不足，不要编造知识库内容。",
   "不要用 Markdown 代码块包裹整个回答，先给结论再给要点。",
 ].join("\n");
+
+const NATIVE_READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const NATIVE_EDIT_TOOLS = new Set(["write", "edit"]);
+
+function nativeStringArg(args: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+function truncatePreview(text: string, max = 1200): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function buildNativeApprovalRequest(toolName: string, args: Record<string, unknown>, toolCallId: string): ToolApprovalRequest {
+  const path = nativeStringArg(args, ["path", "file_path", "file"]);
+  const targetPath = nativeStringArg(args, ["to", "newPath", "targetPath"]);
+  let operation = `调用工具 ${toolName}`;
+  let preview = "";
+  if (toolName === "bash" || toolName === "powershell") {
+    operation = "执行终端命令";
+    const command = nativeStringArg(args, ["command"]);
+    preview = command ? `$ ${command}` : JSON.stringify(args);
+  } else if (toolName === "write") {
+    operation = "写入文件";
+    const content = typeof args.content === "string" ? args.content : "";
+    preview = content || JSON.stringify(args);
+  } else if (toolName === "edit") {
+    operation = "编辑文件";
+    const edits = Array.isArray(args.edits) ? args.edits : [];
+    const lines: string[] = [];
+    for (const edit of edits) {
+      if (edit && typeof edit === "object") {
+        const item = edit as Record<string, unknown>;
+        lines.push(`- ${String(item.oldText ?? "")}\n+ ${String(item.newText ?? "")}`);
+      }
+    }
+    if (lines.length === 0 && (typeof args.oldText === "string" || typeof args.newText === "string")) {
+      lines.push(`- ${String(args.oldText ?? "")}\n+ ${String(args.newText ?? "")}`);
+    }
+    preview = lines.join("\n") || JSON.stringify(args);
+  } else if (NATIVE_READ_TOOLS.has(toolName)) {
+    operation = "读取";
+  }
+  return {
+    toolCallId,
+    name: toolName,
+    operation,
+    path: path || undefined,
+    targetPath: targetPath || undefined,
+    preview: preview ? truncatePreview(preview) : undefined,
+    summary: `${toolName}${path ? ` ${path}` : ""}`,
+  };
+}
 
 export interface AgentPromptContext {
   question: string;
@@ -348,6 +405,17 @@ export class AgentRuntime {
     const token = generateBridgeToken();
     const agentSessionId = request.agentSessionId || agentSessionIdFor(request.chatSessionId);
     let stateRef: SessionState | null = null;
+    const approvalHandler: BridgeApprovalHandler = async (req) => {
+      const state = stateRef;
+      const run = state?.currentRun;
+      if (!state || !run) {
+        return { allow: false, reason: "当前没有活动的 Agent 会话，工具未执行" };
+      }
+      if (run.signal?.aborted) {
+        return { allow: false, reason: "操作已停止，工具未执行" };
+      }
+      return this.approveNativeTool(req.toolName, req.args, req.toolCallId, run);
+    };
     const bridgeHandler: BridgeToolHandler = async (req) => {
       const state = stateRef;
       const run = state?.currentRun;
@@ -366,6 +434,7 @@ export class AgentRuntime {
       });
     };
     this.bridge.registerToken(token, bridgeHandler);
+    this.bridge.registerApproval(token, approvalHandler);
 
     const client = new PiRpcClient({
       cliPath: this.options.cliPath,
@@ -404,6 +473,58 @@ export class AgentRuntime {
     }
     this.sessions.set(request.chatSessionId, session);
     return session;
+  }
+
+  private async approveNativeTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    toolCallId: string | undefined,
+    run: AgentRunRequest,
+  ): Promise<{ allow: boolean; reason?: string }> {
+    const name = String(toolName ?? "").trim();
+    if (!name) return { allow: false, reason: "未知工具，已拒绝" };
+    if (NATIVE_READ_TOOLS.has(name)) return { allow: true };
+    const mode = run.permissionMode;
+    if (mode === "full-access") return { allow: true };
+    if (mode === "read-only") {
+      return {
+        allow: false,
+        reason: `当前为只读模式，工具 ${name} 被阻止；请切换为「询问」「自动编辑」或「完全允许」后再试。`,
+      };
+    }
+    if (mode === "auto-edit" && NATIVE_EDIT_TOOLS.has(name)) return { allow: true };
+    const request = buildNativeApprovalRequest(name, args ?? {}, toolCallId || `tool-${Date.now().toString(36)}`);
+    const decision = await this.waitForNativeApproval(run, request);
+    if (decision === "allow") return { allow: true };
+    const reason =
+      decision === "timeout"
+        ? "等待用户确认超时，已视为拒绝，未执行该工具。"
+        : decision === "cancelled"
+          ? "确认已取消，未执行该工具。"
+          : "用户拒绝执行，未执行该工具。";
+    return { allow: false, reason };
+  }
+
+  private waitForNativeApproval(run: AgentRunRequest, request: ToolApprovalRequest): Promise<ApprovalDecision> {
+    if (run.signal?.aborted) return Promise.resolve("cancelled");
+    const timeoutMs = Math.max(1, run.approvalTimeoutMs ?? 5 * 60 * 1000);
+    return new Promise<ApprovalDecision>((resolve) => {
+      let settled = false;
+      const finish = (decision: ApprovalDecision) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        run.signal?.removeEventListener("abort", onAbort);
+        resolve(decision);
+      };
+      const timer = setTimeout(() => finish("timeout"), timeoutMs);
+      const onAbort = () => finish("cancelled");
+      run.signal?.addEventListener("abort", onAbort, { once: true });
+      Promise.resolve()
+        .then(() => run.requestApproval(request))
+        .then((decision) => finish(decision === "allow" ? "allow" : decision ?? "deny"))
+        .catch(() => finish("deny"));
+    });
   }
 
   private scheduleIdleDispose(session: SessionState): void {

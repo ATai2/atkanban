@@ -391,6 +391,27 @@ describe("agent KB tools: write operations with permissions and previews", () =>
     assert.equal(approvals.length, 1);
   });
 
+  it("full-access skips confirmations for moves and deletes while still blocking batch delete", async () => {
+    const { vault, execute, approvals } = setup();
+    const moved = await execute("kb.move", {
+      path: "02_任务/20261229-001-原型.md",
+      to: "01_项目/20261229-001-原型.md",
+    }, { permissionMode: "full-access" });
+    assert.equal(moved.ok, true, moved.error);
+    assert.equal(approvals.length, 0);
+    const deleted = await execute("kb.delete", {
+      path: "01_项目/20261229-001-原型.md",
+    }, { permissionMode: "full-access" });
+    assert.equal(deleted.ok, true, deleted.error);
+    assert.equal(approvals.length, 0);
+    assert.equal(vault.files.has("01_项目/20261229-001-原型.md"), false);
+    const batch = await execute("kb.delete", {
+      paths: ["01_项目/20261229-001-原型.md"],
+    }, { permissionMode: "full-access" });
+    assert.equal(batch.ok, false);
+    assert.match(batch.error ?? "", /禁止批量删除/);
+  });
+
   it("read-only blocks every write tool without calling approval or changing files", async () => {
     const { vault, execute, approvals } = setup();
     const before = new Map(vault.files);

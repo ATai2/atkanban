@@ -105,11 +105,12 @@ export type ToolStatus =
   | "denied"
   | "stopped";
 
-export type ToolPermissionMode = "read-only" | "ask" | "auto-edit";
+export type ToolPermissionMode = "read-only" | "ask" | "auto-edit" | "full-access";
 
 export interface ToolCall {
   id: string;
-  name: ToolName;
+  /** Canonical KB tool name (kb.*) or native/extension tool name (read/write/edit/bash/...). */
+  name: string;
   args: string;
   status: ToolStatus;
   duration: string;

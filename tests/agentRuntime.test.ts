@@ -499,3 +499,105 @@ describe("AgentRuntime orchestration", () => {
     }
   });
 });
+
+describe("AgentRuntime native tool approvals", () => {
+  async function runApprovalCalls(
+    mode: "ask" | "read-only" | "auto-edit" | "full-access",
+    calls: Array<{ toolName: string; args?: Record<string, unknown> }>,
+    decision: "allow" | "deny" = "allow",
+  ) {
+    const results: Array<Record<string, any>> = [];
+    const harness = await setupRuntime({
+      promptScript: async ({ child, env }) => {
+        for (const item of calls) {
+          const response = await fetch(`${String(env.ATKANBAN_BRIDGE_URL)}/approve`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${String(env.ATKANBAN_BRIDGE_TOKEN)}`,
+            },
+            body: JSON.stringify({ toolName: item.toolName, args: item.args ?? {}, toolCallId: `call-${item.toolName}` }),
+          });
+          results.push(await response.json() as Record<string, any>);
+        }
+        child.emitLine({
+          type: "message_end",
+          message: { role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop" },
+        });
+        child.emitLine({ type: "agent_settled", aborted: false });
+      },
+    });
+    harness.setDecision(decision);
+    const result = await harness.runtime.run(
+      harness.baseRequest({ chatSessionId: `sess-native-${mode}`, permissionMode: mode }),
+    );
+    assert.equal(result.ok, true, result.error);
+    const approvals = [...harness.approvals];
+    await harness.runtime.disposeAll();
+    return { results, approvals };
+  }
+
+  it("ask mode auto-allows reads and asks before native write/edit/bash", async () => {
+    const { results, approvals } = await runApprovalCalls("ask", [
+      { toolName: "read", args: { path: "02_任务/agent-001.md" } },
+      { toolName: "bash", args: { command: "echo hi" } },
+      { toolName: "write", args: { path: "note.md", content: "hello world" } },
+      { toolName: "edit", args: { path: "note.md", edits: [{ oldText: "a", newText: "b" }] } },
+    ], "allow");
+    assert.deepEqual(results.map((r) => r.allow), [true, true, true, true]);
+    assert.equal(approvals.length, 3);
+    assert.equal(approvals[0].name, "bash");
+    assert.match(approvals[0].preview ?? "", /\$ echo hi/);
+    assert.equal(approvals[1].name, "write");
+    assert.match(approvals[1].preview ?? "", /hello world/);
+    assert.equal(approvals[2].name, "edit");
+    assert.match(approvals[2].preview ?? "", /- a\n\+ b/);
+  });
+
+  it("ask mode returns deny reason and blocks native tools when user denies", async () => {
+    const { results, approvals } = await runApprovalCalls("ask", [
+      { toolName: "bash", args: { command: "rm -rf /tmp/x" } },
+    ], "deny");
+    assert.equal(results[0].allow, false);
+    assert.match(results[0].reason, /拒绝执行/);
+    assert.equal(approvals.length, 1);
+  });
+
+  it("read-only allows native read tools and blocks write/edit/bash without approvals", async () => {
+    const { results, approvals } = await runApprovalCalls("read-only", [
+      { toolName: "read", args: { path: "README.md" } },
+      { toolName: "grep", args: { pattern: "x" } },
+      { toolName: "write", args: { path: "note.md", content: "x" } },
+      { toolName: "edit", args: { path: "note.md", edits: [] } },
+      { toolName: "bash", args: { command: "ls" } },
+    ]);
+    assert.deepEqual(results.map((r) => r.allow), [true, true, false, false, false]);
+    assert.match(results[2].reason, /只读模式/);
+    assert.equal(approvals.length, 0);
+  });
+
+  it("auto-edit allows native write/edit without approvals but still asks for bash", async () => {
+    const allowed = await runApprovalCalls("auto-edit", [
+      { toolName: "write", args: { path: "note.md", content: "x" } },
+      { toolName: "edit", args: { path: "note.md", edits: [{ oldText: "x", newText: "y" }] } },
+    ]);
+    assert.deepEqual(allowed.results.map((r) => r.allow), [true, true]);
+    assert.equal(allowed.approvals.length, 0);
+
+    const bash = await runApprovalCalls("auto-edit", [
+      { toolName: "bash", args: { command: "ls" } },
+    ], "deny");
+    assert.equal(bash.results[0].allow, false);
+    assert.equal(bash.approvals.length, 1);
+  });
+
+  it("full-access allows all native and unknown/MCP tools without approvals", async () => {
+    const { results, approvals } = await runApprovalCalls("full-access", [
+      { toolName: "bash", args: { command: "ls" } },
+      { toolName: "write", args: { path: "note.md", content: "x" } },
+      { toolName: "mcp__demo__search", args: { query: "x" } },
+    ]);
+    assert.deepEqual(results.map((r) => r.allow), [true, true, true]);
+    assert.equal(approvals.length, 0);
+  });
+});
