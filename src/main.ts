@@ -393,6 +393,7 @@ class WorkbenchSettingTab extends PluginSettingTab {
       : "当前 Obsidian 版本不支持密钥存储（需 1.11.4 及以上），无法保存凭据";
     let tokenDraft = "";
     let apiKeyDraft = "";
+    let authFileDraft = "";
 
     new Setting(containerEl)
       .setName("CLI 登录令牌（AUTH_TOKEN）")
@@ -419,6 +420,17 @@ class WorkbenchSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
+      .setName("CLI 凭据文件路径")
+      .setDesc(`可选。注入到 CLI 子进程的 CODEBUDDY_AUTH_FILE_PATH，须为绝对路径；CLI 自行读取该文件，插件不读取或复制文件内容。当前状态：${credentialStatus.authFile ? "已配置" : "未配置"}。与令牌/API Key 同时配置时由 CLI 决定优先级`)
+      .addText((t) => {
+        t.inputEl.autocomplete = "off";
+        t.setPlaceholder(credentialStatus.authFile ? "已配置，留空保持不变" : "例如 /Users/you/.workbuddy/auth.json")
+          .onChange((v) => {
+            authFileDraft = v;
+          });
+      });
+
+    new Setting(containerEl)
       .setName("凭据保存")
       .setDesc("保存后仅写入系统密钥存储；插件 data.json 与会话记录不包含凭据原文。「测试凭据」会发起一次最小 CLI 请求验证是否可用，有效凭据下会消耗一次短模型调用")
       .addButton((b) => b
@@ -433,6 +445,7 @@ class WorkbenchSettingTab extends PluginSettingTab {
           try {
             if (this.plugin.saveCliCredential("token", tokenDraft)) saved.push("登录令牌");
             if (this.plugin.saveCliCredential("apiKey", apiKeyDraft)) saved.push("API Key");
+            if (this.plugin.saveCliCredential("authFile", authFileDraft)) saved.push("凭据文件路径");
           } catch (err) {
             new Notice(`凭据保存失败：${err instanceof Error ? err.message : String(err)}`);
             return;

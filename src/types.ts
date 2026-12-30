@@ -139,6 +139,8 @@ export interface CliAuthCredential {
   authToken?: string;
   /** Injected into the child process as CODEBUDDY_API_KEY. */
   apiKey?: string;
+  /** Absolute path injected as CODEBUDDY_AUTH_FILE_PATH; the CLI reads the file itself. */
+  authFilePath?: string;
 }
 
 export interface CliRunOptions {

@@ -348,9 +348,11 @@ test("buildSafeEnv injects configured CLI credentials and ignores blanks or host
   assert.equal(blank.CODEBUDDY_AUTH_TOKEN, undefined);
   assert.equal(blank.CODEBUDDY_API_KEY, undefined);
 
-  const injected = buildSafeEnv({ authToken: "  tok-123  ", apiKey: " key-456 " });
+  const injected = buildSafeEnv({ authToken: "  tok-123  ", apiKey: " key-456 ", authFilePath: " /Users/me/auth.json " });
   assert.equal(injected.CODEBUDDY_AUTH_TOKEN, "tok-123");
   assert.equal(injected.CODEBUDDY_API_KEY, "key-456");
+  assert.equal(injected.CODEBUDDY_AUTH_FILE_PATH, "/Users/me/auth.json");
+  assert.equal(empty.CODEBUDDY_AUTH_FILE_PATH, undefined);
   assert.equal(injected.PATH, process.env.PATH ?? "/usr/bin:/bin:/usr/local/bin");
   delete process.env.CODEBUDDY_AUTH_TOKEN;
   delete process.env.CODEBUDDY_API_KEY;

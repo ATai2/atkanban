@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CLI_API_KEY_SECRET,
+  CLI_AUTH_FILE_SECRET,
   CLI_AUTH_TOKEN_SECRET,
   clearCliCredentials,
   getCredentialStatus,
@@ -26,7 +27,7 @@ test("credentials are read from secret storage with trimming and ignore blank va
   assert.deepEqual(readCliAuth(store), { authToken: "tok-1" });
   assert.deepEqual(readCliAuth(fakeStore()), {});
   assert.deepEqual(readCliAuth(null), {});
-  assert.deepEqual(getCredentialStatus(store), { available: true, authToken: true, apiKey: false });
+  assert.deepEqual(getCredentialStatus(store), { available: true, authToken: true, apiKey: false, authFile: false });
 });
 
 test("saving blank keeps existing credentials and saving a value stores only in secret storage", () => {
@@ -45,7 +46,7 @@ test("clearing removes both credentials from secret storage", () => {
   const store = fakeStore({ [CLI_AUTH_TOKEN_SECRET]: "t", [CLI_API_KEY_SECRET]: "k" });
   clearCliCredentials(store);
   assert.deepEqual(readCliAuth(store), {});
-  assert.deepEqual(getCredentialStatus(store), { available: true, authToken: false, apiKey: false });
+  assert.deepEqual(getCredentialStatus(store), { available: true, authToken: false, apiKey: false, authFile: false });
 
   const deleted: string[] = [];
   const deletingStore: SecretStore = {
@@ -53,7 +54,7 @@ test("clearing removes both credentials from secret storage", () => {
     deleteSecret(id) { deleted.push(id); delete (this as unknown as { data: Record<string, string> }).data[id]; },
   };
   clearCliCredentials(deletingStore);
-  assert.deepEqual(deleted, [CLI_AUTH_TOKEN_SECRET, CLI_API_KEY_SECRET]);
+  assert.deepEqual(deleted, [CLI_AUTH_TOKEN_SECRET, CLI_API_KEY_SECRET, CLI_AUTH_FILE_SECRET]);
   assert.deepEqual(readCliAuth(deletingStore), {});
 });
 
@@ -83,5 +84,17 @@ test("legacy values are kept in place when secret storage is unavailable", () =>
   const settings: Record<string, unknown> = { cliAuthToken: "legacy-token" };
   assert.equal(migrateLegacyCredentials(null, settings), false);
   assert.equal(settings.cliAuthToken, "legacy-token");
-  assert.deepEqual(getCredentialStatus(null), { available: false, authToken: false, apiKey: false });
+  assert.deepEqual(getCredentialStatus(null), { available: false, authToken: false, apiKey: false, authFile: false });
+});
+
+test("auth file path is stored like other credentials and must be absolute", () => {
+  const store = fakeStore();
+  assert.equal(saveCliCredential(store, "authFile", "   "), false);
+  assert.throws(() => saveCliCredential(store, "authFile", " relative/auth.json "), /绝对路径/);
+  assert.equal(saveCliCredential(store, "authFile", " /Users/me/auth.json "), true);
+  assert.deepEqual(readCliAuth(store), { authFilePath: "/Users/me/auth.json" });
+  assert.deepEqual(getCredentialStatus(store), { available: true, authToken: false, apiKey: false, authFile: true });
+  clearCliCredentials(store);
+  assert.deepEqual(readCliAuth(store), {});
+  assert.deepEqual(getCredentialStatus(store), { available: true, authToken: false, apiKey: false, authFile: false });
 });

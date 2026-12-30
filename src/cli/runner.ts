@@ -54,6 +54,10 @@ export function buildSafeEnv(auth: CliAuthCredential = {}): NodeJS.ProcessEnv {
   if (apiKey) {
     env.CODEBUDDY_API_KEY = apiKey;
   }
+  const authFilePath = auth.authFilePath?.trim();
+  if (authFilePath) {
+    env.CODEBUDDY_AUTH_FILE_PATH = authFilePath;
+  }
   return env;
 }
 

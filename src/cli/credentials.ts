@@ -3,6 +3,7 @@ import type { CliAuthCredential } from "../types";
 /** Secret storage IDs must be lowercase alphanumeric with optional dashes. */
 export const CLI_AUTH_TOKEN_SECRET = "atkanban-cli-auth-token";
 export const CLI_API_KEY_SECRET = "atkanban-cli-api-key";
+export const CLI_AUTH_FILE_SECRET = "atkanban-cli-auth-file";
 
 /** Minimal contract of Obsidian's app.secretStorage (available since 1.11.4). */
 export interface SecretStore {
@@ -16,6 +17,7 @@ export interface CliCredentialStatus {
   available: boolean;
   authToken: boolean;
   apiKey: boolean;
+  authFile: boolean;
 }
 
 function normalize(value: unknown): string {
@@ -34,9 +36,11 @@ export function readCliAuth(store?: SecretStore | null): CliAuthCredential {
   try {
     const authToken = normalize(store.getSecret(CLI_AUTH_TOKEN_SECRET));
     const apiKey = normalize(store.getSecret(CLI_API_KEY_SECRET));
+    const authFilePath = normalize(store.getSecret(CLI_AUTH_FILE_SECRET));
     const auth: CliAuthCredential = {};
     if (authToken) auth.authToken = authToken;
     if (apiKey) auth.apiKey = apiKey;
+    if (authFilePath) auth.authFilePath = authFilePath;
     return auth;
   } catch {
     return {};
@@ -45,23 +49,37 @@ export function readCliAuth(store?: SecretStore | null): CliAuthCredential {
 
 export function getCredentialStatus(store?: SecretStore | null): CliCredentialStatus {
   if (!usableStore(store)) {
-    return { available: false, authToken: false, apiKey: false };
+    return { available: false, authToken: false, apiKey: false, authFile: false };
   }
   try {
     return {
       available: true,
       authToken: normalize(store.getSecret(CLI_AUTH_TOKEN_SECRET)) !== "",
       apiKey: normalize(store.getSecret(CLI_API_KEY_SECRET)) !== "",
+      authFile: normalize(store.getSecret(CLI_AUTH_FILE_SECRET)) !== "",
     };
   } catch {
-    return { available: false, authToken: false, apiKey: false };
+    return { available: false, authToken: false, apiKey: false, authFile: false };
   }
 }
 
-export type CredentialKind = "token" | "apiKey";
+export type CredentialKind = "token" | "apiKey" | "authFile";
+
+const CREDENTIAL_SECRETS: Record<CredentialKind, string> = {
+  token: CLI_AUTH_TOKEN_SECRET,
+  apiKey: CLI_API_KEY_SECRET,
+  authFile: CLI_AUTH_FILE_SECRET,
+};
 
 function secretId(kind: CredentialKind): string {
-  return kind === "token" ? CLI_AUTH_TOKEN_SECRET : CLI_API_KEY_SECRET;
+  return CREDENTIAL_SECRETS[kind];
+}
+
+/** The CLI ignores non-absolute CODEBUDDY_AUTH_FILE_PATH values, so reject them early. */
+function validateCredential(kind: CredentialKind, value: string): void {
+  if (kind === "authFile" && !value.startsWith("/")) {
+    throw new Error("凭据文件路径需为绝对路径（以 / 开头）");
+  }
 }
 
 /**
@@ -77,6 +95,7 @@ export function saveCliCredential(
   if (!value) {
     return false;
   }
+  validateCredential(kind, value);
   if (!usableStore(store)) {
     throw new Error("当前 Obsidian 版本不支持密钥存储（需 1.11.4 及以上）");
   }
@@ -84,12 +103,12 @@ export function saveCliCredential(
   return true;
 }
 
-/** Removes both credentials from secret storage. */
+/** Removes all stored CLI credentials from secret storage. */
 export function clearCliCredentials(store?: SecretStore | null): void {
   if (!usableStore(store)) {
     return;
   }
-  for (const id of [CLI_AUTH_TOKEN_SECRET, CLI_API_KEY_SECRET]) {
+  for (const id of [CLI_AUTH_TOKEN_SECRET, CLI_API_KEY_SECRET, CLI_AUTH_FILE_SECRET]) {
     if (typeof store.deleteSecret === "function") {
       store.deleteSecret(id);
     } else {
