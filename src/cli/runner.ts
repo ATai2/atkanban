@@ -61,6 +61,23 @@ export function buildSafeEnv(auth: CliAuthCredential = {}): NodeJS.ProcessEnv {
   return env;
 }
 
+/**
+ * Extends the safe env allowlist with an explicit base URL when it is a valid
+ * http(s) URL. Host CODEBUDDY_BASE_URL is never inherited.
+ */
+export function withBaseUrl(env: NodeJS.ProcessEnv, baseUrl?: string): NodeJS.ProcessEnv {
+  const value = baseUrl?.trim();
+  if (value && /^https?:\/\/[^\s]+$/i.test(value)) {
+    env.CODEBUDDY_BASE_URL = value;
+  }
+  return env;
+}
+
+/** Builds the final child environment from explicit plugin settings only. */
+export function buildCliEnv(auth: CliAuthCredential = {}, baseUrl?: string): NodeJS.ProcessEnv {
+  return withBaseUrl(buildSafeEnv(auth), baseUrl);
+}
+
 const AUTH_FAILURE_PATTERN = /(?:^|\b)(?:401\s+)?Authentication\s+(?:required|failed)\b[^\n]*|Please use \/login command[^\n]*/i;
 
 /**
@@ -71,6 +88,17 @@ const AUTH_FAILURE_PATTERN = /(?:^|\b)(?:401\s+)?Authentication\s+(?:required|fa
 export function detectAuthFailure(output: string, stderr: string): string {
   const combined = `${output}\n${stderr}`;
   const match = AUTH_FAILURE_PATTERN.exec(combined);
+  return match ? match[0].trim().slice(0, 160) : "";
+}
+
+const SESSION_MISSING_PATTERN = /No conversation found with session ID[^\n]*/i;
+
+/**
+ * Detects CLI resume failures printed on stderr while the process still exits 0.
+ */
+export function detectMissingSession(output: string, stderr: string): string {
+  const combined = `${output}\n${stderr}`;
+  const match = SESSION_MISSING_PATTERN.exec(combined);
   return match ? match[0].trim().slice(0, 160) : "";
 }
 
@@ -174,6 +202,11 @@ export async function runCliTask(
         const authFailure = detectAuthFailure(output, stderr);
         if (authFailure) {
           error = `CLI 认证失败：未登录或凭据无效，请在终端执行 /login 或在插件设置中填写有效凭据（${authFailure}）`;
+        } else {
+          const missingSession = detectMissingSession(output, stderr);
+          if (missingSession) {
+            error = `CLI 会话不存在或已失效：${missingSession}`;
+          }
         }
       }
       resolve({
@@ -193,7 +226,7 @@ export async function runCliTask(
       const [executable, ...spawnArgs] = args;
       child = doSpawn(executable, spawnArgs, {
         cwd: opts.cwd,
-        env: buildSafeEnv(opts.auth),
+        env: buildCliEnv(opts.auth, opts.baseUrl),
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {

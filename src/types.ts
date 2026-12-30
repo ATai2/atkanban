@@ -150,6 +150,8 @@ export interface CliRunOptions {
   cwd: string;
   /** Optional credentials supplied by plugin settings; never logged or written to command text. */
   auth?: CliAuthCredential;
+  /** Optional explicit base URL injected as CODEBUDDY_BASE_URL for private gateways or local proxies. */
+  baseUrl?: string;
   onChunk?: (chunk: string) => void;
   signal?: AbortSignal;
   onSpawn?: (command: string) => void;
@@ -172,4 +174,6 @@ export interface WorkbenchSettings {
   draftInboxDir: string;
   wipLimit: number;
   enableCli: boolean;
+  /** Optional CLI gateway base URL; empty means the CLI default endpoint. Not a secret. */
+  cliBaseUrl: string;
 }

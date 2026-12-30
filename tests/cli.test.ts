@@ -11,7 +11,7 @@ import {
   quoteShellArg,
   sanitizePrompt,
 } from "../src/cli/command";
-import { buildSafeEnv, detectAuthFailure, runCliTask, tailOutput, type SpawnFn, type SpawnOptions } from "../src/cli/runner";
+import { buildCliEnv, buildSafeEnv, detectAuthFailure, detectMissingSession, runCliTask, tailOutput, type SpawnFn, type SpawnOptions } from "../src/cli/runner";
 
 class FakeChild extends EventEmitter {
   readonly stdout = new PassThrough();
@@ -415,4 +415,75 @@ test("runCliTask treats a zero-exit authentication prompt as a failure", async (
   assert.equal(result.exitCode, 0);
   assert.match(result.error, /^CLI 认证失败：/);
   assert.match(result.error, /Authentication required/);
+});
+
+test("buildCliEnv injects an explicit http(s) base URL and ignores invalid or inherited values", () => {
+  process.env.CODEBUDDY_BASE_URL = "http://host-must-not-leak.example";
+  assert.equal(buildCliEnv().CODEBUDDY_BASE_URL, undefined);
+  assert.equal(buildCliEnv({}, "  http://127.0.0.1:18765  ").CODEBUDDY_BASE_URL, "http://127.0.0.1:18765");
+  assert.equal(buildCliEnv({}, "https://gateway.example/api").CODEBUDDY_BASE_URL, "https://gateway.example/api");
+  assert.equal(buildCliEnv({}, "file:///etc/passwd").CODEBUDDY_BASE_URL, undefined);
+  assert.equal(buildCliEnv({}, "not a url").CODEBUDDY_BASE_URL, undefined);
+  delete process.env.CODEBUDDY_BASE_URL;
+});
+
+test("runCliTask passes baseUrl only through the child env", async () => {
+  const { spawn, calls } = createSpawnHarness();
+  const resultPromise = runCliTask(
+    {
+      prompt: "只回复 OK",
+      sessionId: "sess-base-url",
+      cwd: "/tmp/vault",
+      auth: { apiKey: "mock-key" },
+      baseUrl: "http://127.0.0.1:18765",
+    },
+    { spawn, cliPath: "codebuddy", now: () => 1000 },
+  );
+  const call = calls[0];
+  assert.equal(call.options.env.CODEBUDDY_BASE_URL, "http://127.0.0.1:18765");
+  assert.equal(call.options.env.CODEBUDDY_API_KEY, "mock-key");
+  assert.ok(!call.args.join(" ").includes("18765"));
+  call.child.stdout.write("OK\n");
+  call.child.stdout.end();
+  call.child.stderr.end();
+  call.child.emit("close", 0, null);
+  const result = await resultPromise;
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.error, "");
+});
+
+test("resume failures with zero exit are reported instead of treated as success", async () => {
+  assert.equal(
+    detectMissingSession("", "No conversation found with session ID: cli-abc"),
+    "No conversation found with session ID: cli-abc",
+  );
+  assert.equal(detectMissingSession("普通回答", ""), "");
+
+  const { spawn, calls } = createSpawnHarness();
+  const resultPromise = runCliTask(
+    {
+      prompt: "继续",
+      sessionId: "cli-abc",
+      cliSessionId: "cli-abc",
+      cwd: "/tmp/vault",
+      auth: { apiKey: "mock-key" },
+    },
+    { spawn, cliPath: "codebuddy", now: () => 1000 },
+  );
+  const call = calls[0];
+  assert.deepEqual(call.args, ["-r", "cli-abc", "-p", "继续"]);
+  call.child.stderr.write("No conversation found with session ID: cli-abc\n");
+  call.child.stdout.end();
+  call.child.stderr.end();
+  call.child.emit("close", 0, null);
+  const result = await resultPromise;
+  assert.equal(result.exitCode, 0);
+  assert.match(result.error, /^CLI 会话不存在或已失效：/);
+});
+
+test("first turn and resume use the same session identifier", () => {
+  const first = buildSpawnArgs({ prompt: "问题", sessionId: "cli-fixed-1", cliPath: "codebuddy" });
+  const resume = buildSpawnArgs({ prompt: "继续", sessionId: "cli-fixed-1", cliSessionId: "cli-fixed-1", cliPath: "codebuddy" });
+  assert.deepEqual(first.slice(1), ["-p", "--session-id", "cli-fixed-1", "问题"]);
+  assert.deepEqual(resume.slice(1), ["-r", "cli-fixed-1", "-p", "继续"]);
 });

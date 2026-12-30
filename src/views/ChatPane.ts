@@ -501,10 +501,12 @@ export class ChatPane {
             tool.error = detection.reason || "本机未检测到 WorkBuddy CLI";
             throw new Error(tool.error);
           }
+          // The first turn must start the CLI with the exact id later used by -r;
+          // using a different generated id makes resume fail with "No conversation found".
           const cliSessionId = session?.cliSessionId || uid("cli");
           const cliOpts: CliRunOptions = {
             prompt: question,
-            sessionId: uid("s"),
+            sessionId: cliSessionId,
             cliSessionId: session?.cliSessionId || undefined,
             cwd: this.cwd,
             signal: this.abort.signal,
@@ -518,6 +520,11 @@ export class ChatPane {
             return;
           }
           if (result.error || (result.exitCode !== null && result.exitCode !== 0)) {
+            if (session?.cliSessionId && /CLI 会话不存在或已失效/.test(result.error)) {
+              // Let the next attempt start a fresh CLI session instead of failing forever.
+              session.cliSessionId = "";
+              this.cb.onChange();
+            }
             tool.status = "error";
             tool.error = result.error || `退出码 ${result.exitCode}`;
             throw new Error(tool.error);

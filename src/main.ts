@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS: WorkbenchSettings = {
   draftInboxDir: "00_Inbox/",
   wipLimit: 3,
   enableCli: true,
+  cliBaseUrl: "",
 };
 
 export default class ObsidianWorkbenchPlugin extends Plugin implements WorkbenchHost {
@@ -214,6 +215,7 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
       {
         ...options,
         auth: readCliAuth(this.secretStore()),
+        baseUrl: this.settings.cliBaseUrl,
       },
       { cliPath: this.settings.cliPath },
     );
@@ -302,6 +304,7 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
           sessionId: `atkanban-probe-${Date.now().toString(36)}`,
           cwd,
           auth: readCliAuth(this.secretStore()),
+          baseUrl: this.settings.cliBaseUrl,
           signal: controller.signal,
         },
         { cliPath: this.settings.cliPath },
@@ -369,6 +372,14 @@ class WorkbenchSettingTab extends PluginSettingTab {
       .setDesc("本机 codebuddy 可执行文件路径，仅用于发起任务")
       .addText((t) => t.setValue(this.plugin.settings.cliPath).onChange(async (v) => {
         this.plugin.settings.cliPath = v.trim();
+        await this.plugin.saveSettings();
+      }));
+
+    new Setting(containerEl)
+      .setName("CLI 服务地址（高级）")
+      .setDesc("可选。注入到 CLI 子进程的 CODEBUDDY_BASE_URL，用于私有网关或本地代理；须为 http(s) 地址，留空使用 CLI 默认服务")
+      .addText((t) => t.setValue(this.plugin.settings.cliBaseUrl).setPlaceholder("留空使用默认服务").onChange(async (v) => {
+        this.plugin.settings.cliBaseUrl = v.trim();
         await this.plugin.saveSettings();
       }));
 
