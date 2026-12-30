@@ -2,6 +2,16 @@ import { Notice, Plugin, PluginSettingTab, Setting, type TAbstractFile, type TFi
 import { buildSnapshot } from "./kb/scope";
 import { createDraftCard, draftConfirmToken, safeUpdateFields, type VaultLike } from "./kb/writer";
 import { detectCli } from "./cli/command";
+import {
+  clearCliCredentials,
+  getCredentialStatus,
+  migrateLegacyCredentials,
+  readCliAuth,
+  saveCliCredential,
+  type CliCredentialStatus,
+  type CredentialKind,
+  type SecretStore,
+} from "./cli/credentials";
 import { runCliTask } from "./cli/runner";
 import type {
   CliDetection,
@@ -19,8 +29,6 @@ const DEFAULT_SETTINGS: WorkbenchSettings = {
   draftInboxDir: "00_Inbox/",
   wipLimit: 3,
   enableCli: true,
-  cliAuthToken: "",
-  cliApiKey: "",
 };
 
 export default class ObsidianWorkbenchPlugin extends Plugin implements WorkbenchHost {
@@ -162,10 +170,7 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
     return runCliTask(
       {
         ...options,
-        auth: {
-          authToken: this.settings.cliAuthToken,
-          apiKey: this.settings.cliApiKey,
-        },
+        auth: readCliAuth(this.secretStore()),
       },
       { cliPath: this.settings.cliPath },
     );
@@ -210,10 +215,37 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
     void this.saveData({ settings: this.settings, sessions });
   }
 
+  /** Obsidian's OS-backed secret storage; null on runtimes older than 1.11.4. */
+  private secretStore(): SecretStore | null {
+    const storage = (this.app as { secretStorage?: SecretStore }).secretStorage;
+    return storage && typeof storage.getSecret === "function" && typeof storage.setSecret === "function"
+      ? storage
+      : null;
+  }
+
+  getCliCredentialStatus(): CliCredentialStatus {
+    return getCredentialStatus(this.secretStore());
+  }
+
+  saveCliCredential(kind: CredentialKind, value: string): boolean {
+    return saveCliCredential(this.secretStore(), kind, value);
+  }
+
+  clearCliCredentials(): void {
+    clearCliCredentials(this.secretStore());
+  }
+
   async loadSettings(): Promise<void> {
-    const data = (await this.loadData()) as { settings?: Partial<WorkbenchSettings>; sessions?: unknown } | null;
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, data?.settings ?? {});
+    const data = (await this.loadData()) as { settings?: Record<string, unknown>; sessions?: unknown } | null;
+    const raw: Record<string, unknown> = { ...(data?.settings ?? {}) };
+    // Credentials are never persisted in data.json: migrate any legacy plaintext
+    // values into secret storage and strip them from the settings object.
+    const cleaned = migrateLegacyCredentials(this.secretStore(), raw);
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, raw as Partial<WorkbenchSettings>);
     this.sessionCache = data?.sessions ?? [];
+    if (cleaned) {
+      await this.saveData({ settings: this.settings, sessions: this.sessionCache });
+    }
   }
 
   async saveSettings(): Promise<void> {
@@ -256,33 +288,74 @@ class WorkbenchSettingTab extends PluginSettingTab {
         await this.plugin.saveSettings();
       }));
 
+    const credentialStatus = this.plugin.getCliCredentialStatus();
+    const storeNote = credentialStatus.available
+      ? "凭据保存在系统密钥存储（Obsidian SecretStorage），不写入插件 data.json"
+      : "当前 Obsidian 版本不支持密钥存储（需 1.11.4 及以上），无法保存凭据";
+    let tokenDraft = "";
+    let apiKeyDraft = "";
+
     new Setting(containerEl)
       .setName("CLI 登录令牌（AUTH_TOKEN）")
-      .setDesc("可选。注入到 CLI 子进程的 CODEBUDDY_AUTH_TOKEN；留空则沿用 CLI 本机登录态。以明文保存在本插件 data.json，请仅在可信本机使用")
+      .setDesc(`可选。注入到 CLI 子进程的 CODEBUDDY_AUTH_TOKEN；留空沿用 CLI 本机登录态。当前状态：${credentialStatus.authToken ? "已配置" : "未配置"}。${storeNote}`)
       .addText((t) => {
         t.inputEl.type = "password";
         t.inputEl.autocomplete = "off";
-        t.setPlaceholder("留空表示不注入")
-          .setValue(this.plugin.settings.cliAuthToken)
-          .onChange(async (v) => {
-            this.plugin.settings.cliAuthToken = v.trim();
-            await this.plugin.saveSettings();
+        t.setPlaceholder(credentialStatus.authToken ? "已配置，留空保持不变" : "未配置")
+          .onChange((v) => {
+            tokenDraft = v;
           });
       });
 
     new Setting(containerEl)
       .setName("CLI API Key")
-      .setDesc("可选。注入到 CLI 子进程的 CODEBUDDY_API_KEY；与登录令牌二选一或按厂商要求填写。以明文保存在本插件 data.json")
+      .setDesc(`可选。注入到 CLI 子进程的 CODEBUDDY_API_KEY；与登录令牌二选一或按服务端要求填写。当前状态：${credentialStatus.apiKey ? "已配置" : "未配置"}。${storeNote}`)
       .addText((t) => {
         t.inputEl.type = "password";
         t.inputEl.autocomplete = "off";
-        t.setPlaceholder("留空表示不注入")
-          .setValue(this.plugin.settings.cliApiKey)
-          .onChange(async (v) => {
-            this.plugin.settings.cliApiKey = v.trim();
-            await this.plugin.saveSettings();
+        t.setPlaceholder(credentialStatus.apiKey ? "已配置，留空保持不变" : "未配置")
+          .onChange((v) => {
+            apiKeyDraft = v;
           });
       });
+
+    new Setting(containerEl)
+      .setName("凭据保存")
+      .setDesc("保存后仅写入系统密钥存储；插件 data.json 与会话记录不包含凭据原文")
+      .addButton((b) => b
+        .setButtonText("保存凭据")
+        .setCta()
+        .onClick(() => {
+          if (!credentialStatus.available) {
+            new Notice("当前 Obsidian 版本不支持密钥存储，凭据未保存");
+            return;
+          }
+          const saved: string[] = [];
+          try {
+            if (this.plugin.saveCliCredential("token", tokenDraft)) saved.push("登录令牌");
+            if (this.plugin.saveCliCredential("apiKey", apiKeyDraft)) saved.push("API Key");
+          } catch (err) {
+            new Notice(`凭据保存失败：${err instanceof Error ? err.message : String(err)}`);
+            return;
+          }
+          if (saved.length === 0) {
+            new Notice("未填写新的凭据，已存凭据保持不变");
+            return;
+          }
+          new Notice(`已保存：${saved.join("、")}`);
+          this.display();
+        }))
+      .addButton((b) => b
+        .setButtonText("清除凭据")
+        .onClick(() => {
+          if (!credentialStatus.available) {
+            new Notice("当前 Obsidian 版本不支持密钥存储");
+            return;
+          }
+          this.plugin.clearCliCredentials();
+          new Notice("已清除 CLI 凭据");
+          this.display();
+        }));
 
     new Setting(containerEl)
       .setName("草稿采纳目录")

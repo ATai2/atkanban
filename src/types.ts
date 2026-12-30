@@ -170,7 +170,4 @@ export interface WorkbenchSettings {
   draftInboxDir: string;
   wipLimit: number;
   enableCli: boolean;
-  /** Optional CLI credentials stored in plugin data.json and injected only into the CLI child process env. */
-  cliAuthToken: string;
-  cliApiKey: string;
 }
