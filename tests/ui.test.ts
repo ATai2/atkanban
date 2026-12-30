@@ -1137,3 +1137,11 @@ test("ui: disabling agent tools or CLI skips runtime and explains fallback", asy
     assert.ok(agentMsg.answer?.warnings.some((w) => w.includes("已回退")));
   }
 });
+
+test("ui: chat content restores text selection for copy", () => {
+  const css = readFileSync(join(ROOT, "styles.css"), "utf-8");
+  assert.ok(/\.wb-chat-scroll\s*\{[^}]*user-select:\s*text/.test(css));
+  assert.ok(/\.wb-chat-scroll\s*\{[^}]*-webkit-user-select:\s*text/.test(css));
+  assert.ok(/\.wb-agent-body[^{]*\{[^}]*user-select:\s*text/.test(css));
+  assert.ok(/\.wb-user-bubble[^{]*\{[^}]*user-select:\s*text/.test(css));
+});
