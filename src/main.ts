@@ -19,6 +19,8 @@ const DEFAULT_SETTINGS: WorkbenchSettings = {
   draftInboxDir: "00_Inbox/",
   wipLimit: 3,
   enableCli: true,
+  cliAuthToken: "",
+  cliApiKey: "",
 };
 
 export default class ObsidianWorkbenchPlugin extends Plugin implements WorkbenchHost {
@@ -157,7 +159,16 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
     if (!this.settings.enableCli) {
       return { command: "", exitCode: null, durationMs: 0, output: "", stderr: "", aborted: false, error: "CLI 已在设置中禁用" };
     }
-    return runCliTask(options, { cliPath: this.settings.cliPath });
+    return runCliTask(
+      {
+        ...options,
+        auth: {
+          authToken: this.settings.cliAuthToken,
+          apiKey: this.settings.cliApiKey,
+        },
+      },
+      { cliPath: this.settings.cliPath },
+    );
   }
 
   async adoptDraft(draft: TaskDraft, confirmToken: string): Promise<string> {
@@ -244,6 +255,34 @@ class WorkbenchSettingTab extends PluginSettingTab {
         this.plugin.settings.cliPath = v.trim();
         await this.plugin.saveSettings();
       }));
+
+    new Setting(containerEl)
+      .setName("CLI 登录令牌（AUTH_TOKEN）")
+      .setDesc("可选。注入到 CLI 子进程的 CODEBUDDY_AUTH_TOKEN；留空则沿用 CLI 本机登录态。以明文保存在本插件 data.json，请仅在可信本机使用")
+      .addText((t) => {
+        t.inputEl.type = "password";
+        t.inputEl.autocomplete = "off";
+        t.setPlaceholder("留空表示不注入")
+          .setValue(this.plugin.settings.cliAuthToken)
+          .onChange(async (v) => {
+            this.plugin.settings.cliAuthToken = v.trim();
+            await this.plugin.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("CLI API Key")
+      .setDesc("可选。注入到 CLI 子进程的 CODEBUDDY_API_KEY；与登录令牌二选一或按厂商要求填写。以明文保存在本插件 data.json")
+      .addText((t) => {
+        t.inputEl.type = "password";
+        t.inputEl.autocomplete = "off";
+        t.setPlaceholder("留空表示不注入")
+          .setValue(this.plugin.settings.cliApiKey)
+          .onChange(async (v) => {
+            this.plugin.settings.cliApiKey = v.trim();
+            await this.plugin.saveSettings();
+          });
+      });
 
     new Setting(containerEl)
       .setName("草稿采纳目录")

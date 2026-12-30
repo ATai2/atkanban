@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import type { CliResult, CliRunOptions } from "../types";
+import type { CliAuthCredential, CliResult, CliRunOptions } from "../types";
 import { buildCliCommand, buildSpawnArgs, DEFAULT_CLI_PATH } from "./command";
 
 /** Minimal child process contract shared by node:child_process and test doubles. */
@@ -39,14 +39,42 @@ export function tailOutput(text: string, maxChars: number): string {
 }
 
 /** Uses a strict environment allowlist to avoid leaking host variables. */
-function buildSafeEnv(): NodeJS.ProcessEnv {
-  return {
+export function buildSafeEnv(auth: CliAuthCredential = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH ?? "/usr/bin:/bin:/usr/local/bin",
     HOME: process.env.HOME ?? "",
     LANG: process.env.LANG ?? "en_US.UTF-8",
   };
+  // Credentials come solely from explicit plugin settings, never from inherited host env.
+  const authToken = auth.authToken?.trim();
+  if (authToken) {
+    env.CODEBUDDY_AUTH_TOKEN = authToken;
+  }
+  const apiKey = auth.apiKey?.trim();
+  if (apiKey) {
+    env.CODEBUDDY_API_KEY = apiKey;
+  }
+  return env;
 }
 
+const AUTH_FAILURE_PATTERN = /(?:^|\b)(?:401\s+)?Authentication\s+(?:required|failed)\b[^\n]*|Please use \/login command[^\n]*/i;
+
+/**
+ * Detects CLI authentication failures printed on stdout/stderr.
+ * The CLI may exit with code 0 even when no valid session exists, so callers
+ * must not rely on the exit code alone.
+ */
+export function detectAuthFailure(output: string, stderr: string): string {
+  const combined = `${output}\n${stderr}`;
+  const match = AUTH_FAILURE_PATTERN.exec(combined);
+  return match ? match[0].trim().slice(0, 160) : "";
+}
+
+/**
+ * Spawns the CLI directly without a shell.
+ * `argv[0]` is the executable path and the remaining entries are its arguments;
+ * the human-readable command string must never be passed as the executable.
+ */
 function defaultSpawn(command: string, args: readonly string[], options: SpawnOptions): SpawnLike {
   return spawn(command, [...args], options);
 }
@@ -138,6 +166,11 @@ export async function runCliTask(
         error = `命令执行失败，退出码：${exitCode}`;
       } else if (!error && signal) {
         error = `命令被信号终止：${signal}`;
+      } else if (!error) {
+        const authFailure = detectAuthFailure(output, stderr);
+        if (authFailure) {
+          error = `CLI 认证失败：未登录或凭据无效，请在终端执行 /login 或在插件设置中填写有效凭据（${authFailure}）`;
+        }
       }
       resolve({
         command,
@@ -152,9 +185,11 @@ export async function runCliTask(
 
     let child: SpawnLike;
     try {
-      child = doSpawn(command, args, {
+      // argv[0] is the executable, the rest are its arguments.
+      const [executable, ...spawnArgs] = args;
+      child = doSpawn(executable, spawnArgs, {
         cwd: opts.cwd,
-        env: buildSafeEnv(),
+        env: buildSafeEnv(opts.auth),
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {

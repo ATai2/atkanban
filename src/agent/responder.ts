@@ -138,9 +138,49 @@ function detectWipLimit(entries: readonly KbEntry[]): number {
   return DEFAULT_WIP_LIMIT;
 }
 
-function cleanQuestion(question: string, extra: string = ""): string {
-  const pattern = new RegExp(`(检索|查找|搜索|找一下|相关|资料|请问|一下|有哪些|的|现在|有|什么|多少|吗|呢|请|总结|归纳|要点|摘要|概括|${extra})`, "g");
-  return String(question ?? "").replace(pattern, " ").trim();
+/** Filler words stripped from questions before keyword search; longest phrases first. */
+const QUESTION_STOPWORDS: readonly string[] = [
+  "有哪些",
+  "找一下",
+  "检索",
+  "查找",
+  "搜索",
+  "相关",
+  "资料",
+  "请问",
+  "一下",
+  "总结",
+  "归纳",
+  "要点",
+  "摘要",
+  "概括",
+  "现在",
+  "什么",
+  "多少",
+  "的",
+  "有",
+  "请",
+  "吗",
+  "呢",
+];
+
+/**
+ * Removes question filler words to isolate searchable keywords.
+ * Extra stop phrases are pipe-separated; empty segments are ignored so the
+ * pattern never contains an empty branch (which would split every character).
+ */
+export function cleanQuestion(question: string, extra: string = ""): string {
+  const branches = [...QUESTION_STOPWORDS];
+  for (const raw of String(extra ?? "").split("|")) {
+    const token = raw.trim();
+    if (token) branches.push(token);
+  }
+  branches.sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(branches.join("|"), "g");
+  return String(question ?? "")
+    .replace(pattern, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function summaryPoints(entry: KbEntry, max: number): string[] {

@@ -11,7 +11,7 @@ import {
   quoteShellArg,
   sanitizePrompt,
 } from "../src/cli/command";
-import { runCliTask, tailOutput, type SpawnFn, type SpawnOptions } from "../src/cli/runner";
+import { buildSafeEnv, detectAuthFailure, runCliTask, tailOutput, type SpawnFn, type SpawnOptions } from "../src/cli/runner";
 
 class FakeChild extends EventEmitter {
   readonly stdout = new PassThrough();
@@ -207,9 +207,14 @@ test("runCliTask completes with sanitized env, readable command, and captured ou
   assert.equal(call.options.cwd, "/tmp/vault");
   assert.equal(call.options.env.WORKBENCH_TEST_SECRET, undefined);
   assert.deepEqual(call.options.stdio, ["ignore", "pipe", "pipe"]);
-  assert.deepEqual(call.args, ["codebuddy", "-p", "--session-id", "sess-001", "汇总进展"]);
-  assert.equal(call.command, "codebuddy -p --session-id sess-001 '汇总进展'");
-  assert.deepEqual(spawnedCommands, [call.command]);
+  // Spawn receives the executable and its arguments separately.
+  assert.equal(call.command, "codebuddy");
+  assert.deepEqual(call.args, ["-p", "--session-id", "sess-001", "汇总进展"]);
+  assert.equal(
+    [call.command, ...call.args].join(" "),
+    "codebuddy -p --session-id sess-001 汇总进展",
+  );
+  assert.deepEqual(spawnedCommands, ["codebuddy -p --session-id sess-001 '汇总进展'"]);
 
   call.child.stdout.write("执行中\n");
   call.child.stderr.write("提示信息\n");
@@ -218,7 +223,7 @@ test("runCliTask completes with sanitized env, readable command, and captured ou
   call.child.emit("close", 0, null);
 
   const result = await resultPromise;
-  assert.equal(result.command, call.command);
+  assert.equal(result.command, "codebuddy -p --session-id sess-001 '汇总进展'");
   assert.equal(result.exitCode, 0);
   assert.equal(result.output, "执行中\n");
   assert.equal(result.stderr, "提示信息\n");
@@ -302,9 +307,110 @@ test("runCliTask captures spawn errors", async () => {
   assert.equal(result.aborted, false);
 });
 
+test("runCliTask starts a real child process with executable and args separated", async () => {
+  // No spawn injection: exercises node:child_process against a real binary.
+  const prompt = "统计 '本周' 阻塞; echo $(whoami)";
+  const result = await runCliTask(
+    { prompt, sessionId: "sess-real-1", cwd: process.cwd() },
+    { cliPath: "/bin/echo" },
+  );
+  assert.equal(result.error, "");
+  assert.equal(result.aborted, false);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.output.trim(), `-p --session-id sess-real-1 ${prompt}`);
+  assert.ok(result.command.startsWith("/bin/echo -p --session-id sess-real-1 '"));
+});
+
+test("runCliTask surfaces ENOENT for a missing real executable", async () => {
+  const result = await runCliTask(
+    { prompt: "测试", sessionId: "sess-missing", cwd: process.cwd() },
+    { cliPath: "/nonexistent/atkanban-missing-cli" },
+  );
+  assert.equal(result.exitCode, null);
+  assert.match(result.error, /ENOENT/);
+});
+
 test("tailOutput returns trailing summary", () => {
   assert.equal(tailOutput("abcdef", 3), "def");
   assert.equal(tailOutput("abc", 10), "abc");
   assert.equal(tailOutput("abc", 0), "");
   assert.equal(tailOutput("abc", -1), "");
+});
+
+test("buildSafeEnv injects configured CLI credentials and ignores blanks or host secrets", () => {
+  process.env.CODEBUDDY_AUTH_TOKEN = "host-token-must-not-leak";
+  process.env.CODEBUDDY_API_KEY = "host-key-must-not-leak";
+  const empty = buildSafeEnv();
+  assert.equal(empty.CODEBUDDY_AUTH_TOKEN, undefined);
+  assert.equal(empty.CODEBUDDY_API_KEY, undefined);
+
+  const blank = buildSafeEnv({ authToken: "   ", apiKey: "" });
+  assert.equal(blank.CODEBUDDY_AUTH_TOKEN, undefined);
+  assert.equal(blank.CODEBUDDY_API_KEY, undefined);
+
+  const injected = buildSafeEnv({ authToken: "  tok-123  ", apiKey: " key-456 " });
+  assert.equal(injected.CODEBUDDY_AUTH_TOKEN, "tok-123");
+  assert.equal(injected.CODEBUDDY_API_KEY, "key-456");
+  assert.equal(injected.PATH, process.env.PATH ?? "/usr/bin:/bin:/usr/local/bin");
+  delete process.env.CODEBUDDY_AUTH_TOKEN;
+  delete process.env.CODEBUDDY_API_KEY;
+});
+
+test("runCliTask passes configured credentials only through the child env, not the command text", async () => {
+  const { spawn, calls } = createSpawnHarness();
+  const resultPromise = runCliTask(
+    {
+      prompt: "汇总进展",
+      sessionId: "sess-auth",
+      cwd: "/tmp/vault",
+      auth: { authToken: "tok-secret-xyz" },
+    },
+    { spawn, cliPath: "codebuddy", now: () => 1000 },
+  );
+  const call = calls[0];
+  assert.equal(call.options.env.CODEBUDDY_AUTH_TOKEN, "tok-secret-xyz");
+  assert.equal(call.options.env.CODEBUDDY_API_KEY, undefined);
+  assert.ok(!call.args.join(" ").includes("tok-secret-xyz"));
+  call.child.stdout.end();
+  call.child.stderr.end();
+  call.child.emit("close", 0, null);
+  const result = await resultPromise;
+  assert.equal(result.exitCode, 0);
+  assert.ok(!result.command.includes("tok-secret-xyz"));
+});
+
+test("detectAuthFailure recognizes login prompts and ignores unrelated output", () => {
+  assert.match(
+    detectAuthFailure("Authentication required. Please use /login command to sign in to your account", ""),
+    /Authentication required/,
+  );
+  assert.match(
+    detectAuthFailure("", "401 Authentication required (auth-type:custom-token)"),
+    /401 Authentication required/,
+  );
+  assert.match(detectAuthFailure("Authentication failed. Please use /login command", ""), /Authentication failed/);
+  assert.equal(detectAuthFailure("Authentication is a security topic in this document", ""), "");
+  assert.equal(detectAuthFailure("执行中\n汇总完成", ""), "");
+});
+
+test("runCliTask treats a zero-exit authentication prompt as a failure", async () => {
+  const { spawn, calls } = createSpawnHarness();
+  const resultPromise = runCliTask(
+    {
+      prompt: "汇总进展",
+      sessionId: "sess-auth-fail",
+      cwd: "/tmp/vault",
+      auth: { authToken: "dummy-invalid-token" },
+    },
+    { spawn, cliPath: "codebuddy", now: () => 1000 },
+  );
+  const call = calls[0];
+  call.child.stdout.write("Authentication required. Please use /login command to sign in to your account\n");
+  call.child.stdout.end();
+  call.child.stderr.end();
+  call.child.emit("close", 0, null);
+  const result = await resultPromise;
+  assert.equal(result.exitCode, 0);
+  assert.match(result.error, /^CLI 认证失败：/);
+  assert.match(result.error, /Authentication required/);
 });

@@ -93,6 +93,21 @@ test("integration: evidence contract handles conflicts, insufficiency and refusa
   assert.equal(del.sources.length, 0);
 });
 
+test("integration: keyword search narrows hits instead of splitting characters", () => {
+  const graphrag = answer(snapshot, "检索 GraphRAG 相关资料");
+  assert.equal(graphrag.title, "检索到 2 条相关记录");
+  assert.equal(graphrag.sources.length, 2);
+  assert.ok(graphrag.sources.every((s) => /GraphRAG/i.test(s.title + s.path)));
+
+  const bases = answer(snapshot, "检索 Bases 相关资料");
+  assert.equal(bases.title, "检索到 6 条相关记录");
+  assert.equal(bases.sources.length, 6);
+
+  const quantum = answer(snapshot, "检索 量子纠缠 相关资料");
+  assert.equal(quantum.level, "no_hit");
+  assert.equal(quantum.sources.length, 0);
+});
+
 test("integration: tool chains match agent and CLI contracts", () => {
   const agentTools = planTools("总结《方案-数据存储设计》要点", "agent", false, snapshot.scope);
   assert.equal(agentTools[0].name, "kb.list_scope");

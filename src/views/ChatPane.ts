@@ -59,6 +59,21 @@ function answerToText(a: Answer): string {
   return out.join("\n").trim();
 }
 
+export function draftTitleFromAnswer(prompt: string, answer?: Answer | null): string {
+  const explicit = (answer?.bullets ?? [])
+    .map((line) => line.trim())
+    .find((line) => /^标题\s*[:：]/.test(line));
+  if (explicit) {
+    const title = explicit.replace(/^标题\s*[:：]\s*/, "").trim();
+    if (title) return title.slice(0, 60);
+  }
+  return prompt
+    .replace(/^(帮我|请|给我)?(生成|新建|创建|拆解)/, "")
+    .replace(/一条?任务草稿?|草稿/g, "")
+    .trim()
+    .slice(0, 60) || "待确认任务草稿";
+}
+
 export class ChatPane {
   private mode: "agent" | "cli" = "agent";
   private running = false;
@@ -227,7 +242,7 @@ export class ChatPane {
         `<span class="wb-tool-icon ${t.status}">${icon}</span>` +
         `<span class="wb-tool-name">${escapeHtml(t.name)}</span>` +
         `<span class="wb-tool-status ${t.status}">${label[t.status]}</span>` +
-        (t.duration && t.status === "success" ? `<span class="wb-tool-time">${escapeHtml(t.duration)}</span>` : "") +
+        (t.duration && t.status !== "running" && t.status !== "queued" ? `<span class="wb-tool-time">${escapeHtml(t.duration)}</span>` : "") +
         "</div>" +
         (t.detail && (t.status === "success" || t.status === "stopped") ? `<div class="wb-tool-detail">${escapeHtml(t.detail)}</div>` : "") +
         (t.error ? `<div class="wb-tool-error">${escapeHtml(t.error)}</div>` : "") +
@@ -431,11 +446,7 @@ export class ChatPane {
     for (let i = idx - 1; i >= 0; i--) {
       if (s.messages[i].role === "user") { prompt = s.messages[i].text; break; }
     }
-    const title = prompt
-      .replace(/^(帮我|请|给我)?(生成|新建|创建|拆解)/, "")
-      .replace(/一条?任务草稿?|草稿/g, "")
-      .trim()
-      .slice(0, 60) || "待确认任务草稿";
+    const title = draftTitleFromAnswer(prompt, s.messages[idx].answer);
     const draft: TaskDraft = {
       title,
       targetDir: "00_Inbox/",
@@ -464,9 +475,12 @@ export class ChatPane {
     const snapshot = this.cb.getSnapshot();
     const session = this.cb.getSession();
 
+    const toolStarted = new Map<ToolCall, number>();
+    const elapsed = (since: number): string => `${((Date.now() - since) / 1000).toFixed(1)}s`;
     try {
       for (const tool of msg.tools ?? []) {
         if (token !== this.runToken) return;
+        toolStarted.set(tool, Date.now());
         tool.status = "running";
         this.render();
         const started = Date.now();
@@ -512,7 +526,7 @@ export class ChatPane {
           if (session && !session.cliSessionId) session.cliSessionId = cliSessionId;
           this.cb.onChange();
         }
-        tool.duration = `${((Date.now() - started) / 1000).toFixed(1)}s`;
+        tool.duration = elapsed(started);
         tool.status = "success";
         this.render();
         if (!(await this.wait(140, token))) return;
@@ -534,6 +548,12 @@ export class ChatPane {
       void mode;
     } catch (err) {
       if (token !== this.runToken) return;
+      for (const tool of msg.tools ?? []) {
+        const since = toolStarted.get(tool);
+        if (since !== undefined && tool.status === "error" && !tool.duration) {
+          tool.duration = elapsed(since);
+        }
+      }
       msg.status = "error";
       msg.error = err instanceof Error ? err.message : String(err);
       this.banner = { text: `执行异常：${msg.error}`, retry: true };

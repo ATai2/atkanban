@@ -4,9 +4,10 @@ import test from "node:test";
 import { DEFAULT_SCOPE } from "../src/types";
 import type { Answer, KbEntry, KbRef, KbSnapshot } from "../src/types";
 import { dedupeSources, enforceEvidenceContract, SCOPE_PREFIX } from "../src/agent/evidence";
-import { answer, createRuleResponder } from "../src/agent/responder";
+import { answer, cleanQuestion, createRuleResponder } from "../src/agent/responder";
 import { classifyIntent, detectRefused } from "../src/agent/router";
 import { planTools } from "../src/agent/tools";
+import { draftTitleFromAnswer } from "../src/views/ChatPane";
 
 interface EntrySeed {
   id: string;
@@ -280,6 +281,16 @@ function assertSourceInvariant(result: Answer): void {
   }
 }
 
+test("cleanQuestion strips filler without splitting keywords", () => {
+  assert.equal(cleanQuestion("检索 GraphRAG 相关资料"), "GraphRAG");
+  assert.equal(cleanQuestion("检索 Bases 相关资料"), "Bases");
+  assert.equal(cleanQuestion("检索 量子纠缠 相关资料"), "量子纠缠");
+  assert.equal(cleanQuestion("查找 Bases 记录", ""), "Bases 记录");
+  assert.equal(cleanQuestion("总结 GraphRAG 要点", "graphrag"), "GraphRAG");
+  assert.equal(cleanQuestion("检索 GraphRAG 相关资料", "||"), "GraphRAG");
+  assert.equal(cleanQuestion("查找 Bases 记录", "记录|查找"), "Bases");
+});
+
 test("classifyIntent covers all six intents and boundary precedence", () => {
   const cases: [string, ReturnType<typeof classifyIntent>][] = [
     ["现在有哪些阻塞任务？", "qa"],
@@ -541,4 +552,17 @@ test("parse errors are appended to every answer warning list", () => {
     assert.ok(last.includes("02_知识条目/编码异常.md"));
     assertSourceInvariant(result);
   }
+});
+
+test("draft card title prefers the explicit 标题 bullet, then falls back to the prompt", () => {
+  const snapshot = demoSnapshot();
+  const draft = answer(snapshot, "帮我生成一条后续任务草稿");
+  const title = draftTitleFromAnswer("帮我生成一条后续任务草稿", draft);
+  assert.equal(title, "裁定数据库容器形态口径并归档调研纪要");
+  assert.notEqual(title, "一条后续任务");
+
+  const withoutBullets: Answer = { ...draft, bullets: [] };
+  assert.equal(draftTitleFromAnswer("帮我生成一条后续任务草稿", withoutBullets), "一条后续任务");
+  assert.equal(draftTitleFromAnswer("帮我生成一条后续任务草稿", null), "一条后续任务");
+  assert.equal(draftTitleFromAnswer("", withoutBullets), "待确认任务草稿");
 });

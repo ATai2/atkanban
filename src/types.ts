@@ -134,11 +134,20 @@ export interface CliDetection {
   reason: string;
 }
 
+export interface CliAuthCredential {
+  /** Injected into the child process as CODEBUDDY_AUTH_TOKEN. */
+  authToken?: string;
+  /** Injected into the child process as CODEBUDDY_API_KEY. */
+  apiKey?: string;
+}
+
 export interface CliRunOptions {
   prompt: string;
   sessionId: string;
   cliSessionId?: string;
   cwd: string;
+  /** Optional credentials supplied by plugin settings; never logged or written to command text. */
+  auth?: CliAuthCredential;
   onChunk?: (chunk: string) => void;
   signal?: AbortSignal;
   onSpawn?: (command: string) => void;
@@ -161,4 +170,7 @@ export interface WorkbenchSettings {
   draftInboxDir: string;
   wipLimit: number;
   enableCli: boolean;
+  /** Optional CLI credentials stored in plugin data.json and injected only into the CLI child process env. */
+  cliAuthToken: string;
+  cliApiKey: string;
 }
