@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import type { CliAuthCredential, CliResult, CliRunOptions } from "../types";
-import { buildCliCommand, buildSpawnArgs, DEFAULT_CLI_PATH } from "./command";
+import type { CliResult, CliRunOptions } from "../types";
+import { buildCliCommand, buildOneShotArgs, buildOneShotCommand, buildSpawnArgs, DEFAULT_CLI_PATH } from "./command";
 
 /** Minimal child process contract shared by node:child_process and test doubles. */
 export interface SpawnLike {
@@ -38,47 +38,16 @@ export function tailOutput(text: string, maxChars: number): string {
   return text.length <= maxChars ? text : text.slice(text.length - maxChars);
 }
 
-/** Uses a strict environment allowlist to avoid leaking host variables. */
-export function buildSafeEnv(auth: CliAuthCredential = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {
+/** Uses a strict environment allowlist; pi-agent reads its own auth from HOME. */
+export function buildSafeEnv(): NodeJS.ProcessEnv {
+  return {
     PATH: process.env.PATH ?? "/usr/bin:/bin:/usr/local/bin",
     HOME: process.env.HOME ?? "",
     LANG: process.env.LANG ?? "en_US.UTF-8",
   };
-  // Credentials come solely from explicit plugin settings, never from inherited host env.
-  const authToken = auth.authToken?.trim();
-  if (authToken) {
-    env.CODEBUDDY_AUTH_TOKEN = authToken;
-  }
-  const apiKey = auth.apiKey?.trim();
-  if (apiKey) {
-    env.CODEBUDDY_API_KEY = apiKey;
-  }
-  const authFilePath = auth.authFilePath?.trim();
-  if (authFilePath) {
-    env.CODEBUDDY_AUTH_FILE_PATH = authFilePath;
-  }
-  return env;
 }
 
-/**
- * Extends the safe env allowlist with an explicit base URL when it is a valid
- * http(s) URL. Host CODEBUDDY_BASE_URL is never inherited.
- */
-export function withBaseUrl(env: NodeJS.ProcessEnv, baseUrl?: string): NodeJS.ProcessEnv {
-  const value = baseUrl?.trim();
-  if (value && /^https?:\/\/[^\s]+$/i.test(value)) {
-    env.CODEBUDDY_BASE_URL = value;
-  }
-  return env;
-}
-
-/** Builds the final child environment from explicit plugin settings only. */
-export function buildCliEnv(auth: CliAuthCredential = {}, baseUrl?: string): NodeJS.ProcessEnv {
-  return withBaseUrl(buildSafeEnv(auth), baseUrl);
-}
-
-const AUTH_FAILURE_PATTERN = /(?:^|\b)(?:401\s+)?Authentication\s+(?:required|failed)\b[^\n]*|Please use \/login command[^\n]*/i;
+const AUTH_FAILURE_PATTERN = /(?:^|\b)(?:401\s+)?Authentication\s+(?:required|failed)\b[^\n]*|Please use \/login command[^\n]*|No API key found[^\n]*|No credentials found[^\n]*|Invalid API key[^\n]*/i;
 
 /**
  * Detects CLI authentication failures printed on stdout/stderr.
@@ -91,7 +60,7 @@ export function detectAuthFailure(output: string, stderr: string): string {
   return match ? match[0].trim().slice(0, 160) : "";
 }
 
-const SESSION_MISSING_PATTERN = /No conversation found with session ID[^\n]*/i;
+const SESSION_MISSING_PATTERN = /No conversation found with session ID[^\n]*|Session not found[^\n]*|No sessions in current folder[^\n]*/i;
 
 /**
  * Detects CLI resume failures printed on stderr while the process still exits 0.
@@ -121,18 +90,30 @@ export async function runCliTask(
   const now = deps.now ?? (() => Date.now());
   const startedAt = now();
 
-  const args = buildSpawnArgs({
-    prompt: opts.prompt,
-    sessionId: opts.sessionId,
-    cliSessionId: opts.cliSessionId,
-    cliPath,
-  });
-  const command = buildCliCommand({
-    prompt: opts.prompt,
-    sessionId: opts.sessionId,
-    cliSessionId: opts.cliSessionId,
-    cliPath,
-  });
+  const args = opts.oneShot
+    ? buildOneShotArgs({
+      cliPath,
+      systemPrompt: opts.systemPrompt ?? "",
+      prompt: opts.prompt,
+    })
+    : buildSpawnArgs({
+      prompt: opts.prompt,
+      sessionId: opts.sessionId,
+      cliSessionId: opts.cliSessionId,
+      cliPath,
+    });
+  const command = opts.oneShot
+    ? buildOneShotCommand({
+      cliPath,
+      systemPrompt: opts.systemPrompt ?? "",
+      prompt: opts.prompt,
+    })
+    : buildCliCommand({
+      prompt: opts.prompt,
+      sessionId: opts.sessionId,
+      cliSessionId: opts.cliSessionId,
+      cliPath,
+    });
 
   const baseResult = (): CliResult => ({
     command,
@@ -194,6 +175,8 @@ export async function runCliTask(
       let error = spawnError;
       if (!error && aborted) {
         error = "任务已中止";
+      } else if (!error && /Provider finish_reason:\s*content_filter/i.test(`${output}\n${stderr}`)) {
+        error = "模型服务触发了内容过滤（content_filter），请换一种问法或稍后重试";
       } else if (!error && exitCode !== null && exitCode !== 0) {
         error = `命令执行失败，退出码：${exitCode}`;
       } else if (!error && signal) {
@@ -201,7 +184,7 @@ export async function runCliTask(
       } else if (!error) {
         const authFailure = detectAuthFailure(output, stderr);
         if (authFailure) {
-          error = `CLI 认证失败：未登录或凭据无效，请在终端执行 /login 或在插件设置中填写有效凭据（${authFailure}）`;
+          error = `CLI 认证失败：请先在终端执行 pi auth login，或配置对应服务的 API Key（${authFailure}）`;
         } else {
           const missingSession = detectMissingSession(output, stderr);
           if (missingSession) {
@@ -226,7 +209,7 @@ export async function runCliTask(
       const [executable, ...spawnArgs] = args;
       child = doSpawn(executable, spawnArgs, {
         cwd: opts.cwd,
-        env: buildCliEnv(opts.auth, opts.baseUrl),
+        env: buildSafeEnv(),
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {

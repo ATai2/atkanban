@@ -1,11 +1,24 @@
-import { ItemView, type WorkspaceLeaf } from "obsidian";
+import { ItemView, setIcon, type WorkspaceLeaf } from "obsidian";
 import type { ChatSession, KbEntry, KbRef } from "../types";
 import type { WorkbenchHost } from "./host";
 import { ChatPane } from "./ChatPane";
 import { escapeHtml, SessionSidebar } from "./SessionSidebar";
-import { WorkbenchPane } from "./WorkbenchPane";
+import { DEFAULT_VIEW, WorkbenchPane } from "./WorkbenchPane";
 
 export const WORKBENCH_VIEW_TYPE = "obsidian-workbench-view";
+
+const NAV_ICONS: Record<string, string> = {
+  overview: "layout-dashboard",
+  ai: "message-square",
+  tasks: "list-checks",
+  projects: "folder",
+  knowledge: "book-open",
+  review: "refresh-cw",
+  board: "columns",
+  topics: "lightbulb",
+  "doc-design": "file-text",
+  "doc-decision": "file-check",
+};
 
 const NAV_GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
   { title: "驾驶舱", items: [["overview", "总览与预警"]] },
@@ -57,7 +70,8 @@ function normalizeSessions(raw: unknown): ChatSession[] {
 export class WorkbenchView extends ItemView {
   private sessions: ChatSession[] = [];
   private activeId = "";
-  private currentView = "ai";
+  private currentView = DEFAULT_VIEW;
+  private drawerTrigger: HTMLElement | null = null;
   private sidebar!: SessionSidebar;
   private chatPane!: ChatPane;
   private workbenchPane!: WorkbenchPane;
@@ -88,9 +102,9 @@ export class WorkbenchView extends ItemView {
     root.empty();
     root.addClass("wb-view");
     root.innerHTML = [
-      '<aside class="wb-nav" data-role="nav"></aside>',
+      '<aside class="wb-nav" data-role="nav" aria-label="工作台导航"></aside>',
       '<aside class="wb-sessions" data-role="sessions"></aside>',
-      '<main class="wb-main"><div class="wb-pane" data-role="ai-pane"></div><div class="wb-pane hidden" data-role="wb-pane"></div></main>',
+      '<main class="wb-main"><div class="wb-pane" data-role="ai-pane"></div><div class="wb-pane wb-wb-pane hidden" data-role="wb-pane"></div></main>',
       '<div class="wb-drawer-mask hidden" data-role="mask"></div>',
       '<div class="wb-drawer hidden" data-role="drawer"></div>',
     ].join("");
@@ -116,7 +130,9 @@ export class WorkbenchView extends ItemView {
       getSession: () => this.activeSession(),
       getSnapshot: () => this.host.getSnapshot(),
       getCliDetection: () => this.host.detectCli(),
+      settings: this.host.settings,
       runCli: (opts) => this.host.runCli(opts),
+      answerWithModel: (snap, q, ctx, signal, history) => this.host.answerWithModel(snap, q, ctx, signal, history),
       adoptDraft: (draft, token) => this.host.adoptDraft(draft, token),
       onChange: () => this.saveAndRefreshSidebar(),
       openRef: (ref) => this.openRef(ref),
@@ -126,14 +142,30 @@ export class WorkbenchView extends ItemView {
 
     this.workbenchPane = new WorkbenchPane(root.querySelector<HTMLElement>('[data-role="wb-pane"]')!, {
       getSnapshot: () => this.host.getSnapshot(),
+      getWipLimit: () => this.host.settings.wipLimit,
       updateField: (ref, field, value) => this.updateField(ref, field, value),
       openRef: (ref) => this.openRef(ref),
       askAI: (ref) => this.askAI(ref),
+      quickCapture: (title) => this.host.quickCapture(title),
     });
 
     this.maskEl = root.querySelector<HTMLElement>('[data-role="mask"]')!;
     this.drawerEl = root.querySelector<HTMLElement>('[data-role="drawer"]')!;
+    this.drawerEl.setAttribute("role", "dialog");
+    this.drawerEl.setAttribute("aria-modal", "true");
+    this.drawerEl.setAttribute("aria-labelledby", "wb-drawer-title");
+    this.drawerEl.setAttribute("tabindex", "-1");
     this.maskEl.addEventListener("click", () => this.closeRef());
+    root.addEventListener("keydown", (ev) => {
+      const event = ev as KeyboardEvent;
+      if (this.drawerEl.classList.contains("hidden")) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        this.closeRef();
+      } else if (event.key === "Tab") {
+        this.trapFocus(event, this.drawerEl);
+      }
+    });
     this.drawerEl.addEventListener("click", (ev) => {
       const target = ev.target as HTMLElement;
       if (target.closest('[data-act="close-drawer"]')) return this.closeRef();
@@ -143,7 +175,7 @@ export class WorkbenchView extends ItemView {
       if (ref) return this.openRef(ref);
     });
 
-    this.switchView("ai");
+    this.switchView(DEFAULT_VIEW);
   }
 
   async onClose(): Promise<void> {
@@ -154,12 +186,22 @@ export class WorkbenchView extends ItemView {
   private renderNav(nav: HTMLElement): void {
     nav.innerHTML = '<div class="wb-brand"><div class="wb-brand-title">Obsidian 工作台</div><div class="wb-brand-sub">存储设计实例 · 本地知识库</div></div>' +
       NAV_GROUPS.map((g) => '<div class="wb-nav-group"><div class="wb-nav-group-title">' + escapeHtml(g.title) + "</div>" +
-        g.items.map(([key, label]) => `<button class="wb-nav-item" data-view="${key}"><span class="wb-nav-dot"></span>${escapeHtml(label)}</button>`).join("") +
+        g.items.map(([key, label]) =>
+          `<button type="button" class="wb-nav-item" data-view="${key}">` +
+          `<span class="wb-nav-icon" data-icon="${NAV_ICONS[key] ?? "file"}" aria-hidden="true"></span>` +
+          `<span class="wb-nav-label">${escapeHtml(label)}</span></button>`,
+        ).join("") +
         "</div>").join("") +
-      '<div class="wb-nav-group"><div class="wb-nav-group-title">目录与命名约定</div><div class="wb-dir-list">' +
-      "<span>00_Inbox/</span><span>00_项目/</span><span><b>00_数据库/</b> .base</span><span>00_复盘/</span>" +
-      "<span><b>01_任务/</b> 记录卡</span><span><b>02_知识条目/</b> 记录卡</span><span><b>03_选题/</b> 记录卡</span>" +
-      "<span><b>04_方案文档/</b> 叙述</span><span>_templates/</span></div></div>";
+      '<details class="wb-dir-details"><summary>目录与命名约定</summary><div class="wb-dir-list">' +
+      "<span>00_Inbox/</span><span>01_项目/</span><span><b>02_任务/</b> 记录卡</span>" +
+      "<span><b>03_知识条目/</b> 记录卡</span><span><b>04_选题/</b> 记录卡</span>" +
+      "<span><b>05_方案文档/</b> 叙述</span><span><b>06_数据库/</b> .base</span><span>07_复盘/</span>" +
+      "<span>_templates/</span></div></details>";
+
+    nav.querySelectorAll<HTMLElement>("[data-icon]").forEach((node) => {
+      const name = node.dataset.icon;
+      if (name && typeof setIcon === "function") setIcon(node, name);
+    });
 
     nav.addEventListener("click", (ev) => {
       const view = (ev.target as HTMLElement).closest<HTMLElement>("[data-view]")?.dataset.view;
@@ -234,7 +276,10 @@ export class WorkbenchView extends ItemView {
     const sess = root.querySelector<HTMLElement>('[data-role="sessions"]')!;
     const nav = root.querySelector<HTMLElement>('[data-role="nav"]')!;
     nav.querySelectorAll<HTMLElement>("[data-view]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.view === view);
+      const active = b.dataset.view === this.currentView;
+      b.classList.toggle("active", active);
+      if (active) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
     });
     if (view === "ai") {
       sess.removeClass("hidden");
@@ -255,31 +300,76 @@ export class WorkbenchView extends ItemView {
     else this.workbenchPane?.render();
   }
 
+  private openDrawer(html: string): void {
+    this.drawerTrigger = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+    this.drawerEl.innerHTML = html;
+    this.maskEl.removeClass("hidden");
+    this.drawerEl.removeClass("hidden");
+    this.setDrawerBackgroundInert(true);
+    const closeBtn = this.drawerEl.querySelector<HTMLElement>('[data-act="close-drawer"]');
+    closeBtn?.focus?.();
+  }
+
   private openRef(ref: string): void {
     const snap = this.host.getSnapshot();
     const entry: KbEntry | undefined = snap.byRef[ref] ?? snap.byPath[ref];
     if (!entry) {
-      this.drawerEl.innerHTML = '<div class="wb-drawer-head"><div class="wb-drawer-title">未找到来源</div><button class="wb-btn" data-act="close-drawer">关闭</button></div>' +
-        `<div class="wb-mono">${escapeHtml(ref)}</div><div class="wb-warn">该引用不在只读白名单内，或对应文件已不存在。</div>`;
-      this.maskEl.removeClass("hidden");
-      this.drawerEl.removeClass("hidden");
+      this.openDrawer('<div class="wb-drawer-head"><div class="wb-drawer-title" id="wb-drawer-title">未找到来源</div>' +
+        '<button type="button" class="wb-btn" data-act="close-drawer">关闭</button></div>' +
+        `<div class="wb-mono">${escapeHtml(ref)}</div><div class="wb-warn">该引用不在只读白名单内，或对应文件已不存在。</div>`);
       return;
     }
     const fm = Object.entries(entry.frontmatter).slice(0, 10)
       .map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(Array.isArray(v) ? v.join(", ") : v)}</td></tr>`).join("");
-    this.drawerEl.innerHTML = '<div class="wb-drawer-head"><div><div class="wb-drawer-title">' + escapeHtml(entry.title) +
-      '</div><div class="wb-mono">' + escapeHtml(entry.path) + '</div></div><button class="wb-btn" data-act="close-drawer">关闭</button></div>' +
+    this.openDrawer('<div class="wb-drawer-head"><div><div class="wb-drawer-title" id="wb-drawer-title">' + escapeHtml(entry.title) +
+      '</div><div class="wb-mono">' + escapeHtml(entry.path) + '</div></div><button type="button" class="wb-btn" data-act="close-drawer">关闭</button></div>' +
       '<div class="wb-drawer-section"><h3>frontmatter</h3><table class="wb-fm-table">' + fm + "</table></div>" +
       '<div class="wb-drawer-section"><h3>正文</h3><div class="wb-body-text">' +
       (entry.body ? escapeHtml(entry.body).replace(/\n/g, "<br>") : "（正文为空）") + "</div></div>" +
-      '<div class="wb-drawer-section"><button class="wb-btn primary" data-drawer-ask="' + escapeHtml(entry.ref) + '">就这条记录向 AI 提问</button></div>';
-    this.maskEl.removeClass("hidden");
-    this.drawerEl.removeClass("hidden");
+      '<div class="wb-drawer-section"><button type="button" class="wb-btn primary" data-drawer-ask="' + escapeHtml(entry.ref) + '">就这条记录向 AI 提问</button></div>');
+  }
+
+  private setDrawerBackgroundInert(on: boolean): void {
+    const root = this.containerEl.children[1] as HTMLElement;
+    root.querySelectorAll<HTMLElement>(".wb-nav, .wb-sessions, .wb-main").forEach((node) => {
+      if (on) {
+        node.setAttribute("inert", "");
+        node.setAttribute("aria-hidden", "true");
+      } else {
+        node.removeAttribute("inert");
+        node.removeAttribute("aria-hidden");
+      }
+    });
+  }
+
+  private trapFocus(event: KeyboardEvent, dialog: HTMLElement): void {
+    const items = Array.from(dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+    )).filter((node) => !node.classList.contains("hidden") && !node.closest?.(".hidden"));
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const outside = !dialog.contains(active as Node);
+    if (event.shiftKey) {
+      if (active === first || outside) {
+        event.preventDefault();
+        last.focus?.();
+      }
+    } else if (active === last || outside) {
+      event.preventDefault();
+      first.focus?.();
+    }
   }
 
   private closeRef(): void {
+    if (this.drawerEl.classList.contains("hidden")) return;
     this.maskEl.addClass("hidden");
     this.drawerEl.addClass("hidden");
+    this.setDrawerBackgroundInert(false);
+    const trigger = this.drawerTrigger;
+    this.drawerTrigger = null;
+    trigger?.focus?.();
   }
 
   askAI(ref: string): void {

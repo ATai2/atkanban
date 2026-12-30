@@ -479,13 +479,13 @@ tbody tr:hover { background: #f8fafc; }
       <div class="nav-group-title">目录与命名约定</div>
       <div class="dir-list">
         <span>00_Inbox/</span>
-        <span>00_项目/</span>
-        <span><b>00_数据库/</b> .base</span>
-        <span>00_复盘/</span>
-        <span><b>01_任务/</b> 记录卡</span>
-        <span><b>02_知识条目/</b> 记录卡</span>
-        <span><b>03_选题/</b> 记录卡</span>
-        <span><b>04_方案文档/</b> 叙述</span>
+        <span>01_项目/</span>
+        <span><b>02_任务/</b> 记录卡</span>
+        <span><b>03_知识条目/</b> 记录卡</span>
+        <span><b>04_选题/</b> 记录卡</span>
+        <span><b>05_方案文档/</b> 叙述</span>
+        <span><b>06_数据库/</b> .base</span>
+        <span>07_复盘/</span>
         <span>_templates/</span>
       </div>
     </div>
@@ -559,33 +559,33 @@ var WIP_LIMIT = 3;
 var RANGES = [["all","全部"],["today","今天"],["7d","近 7 天"],["30d","近 30 天"],["month","本月"]];
 
 var tasks = [
-  {id:"task-20261229-001", title:"完成 Obsidian 工作台插件原型", path:"01_任务/20261229-001-工作台插件原型.md", type:"task", status:"doing", project:"ontoops", priority:"P1", progress:60, due:"2026-12-31", blocked_by:"", block_reason:"", dod:"可在测试 vault 中打开自定义视图并写入 frontmatter", tags:["工具","插件"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 范围\n实现任务记录卡的读取与状态写入，沿用 Vault.process 保留手写正文。\n\n### 关联\n项目归属 [[20261226-001-ontoOps 工作台]]；结构设计见 [[方案-数据存储设计]]。"},
-  {id:"task-20261229-002", title:"定义 frontmatter 字段规范", path:"01_任务/20261229-002-frontmatter字段规范.md", type:"task", status:"done", project:"ontoops", priority:"P0", progress:100, due:"2026-12-28", blocked_by:"", block_reason:"", dod:"通用字段与分类字段形成封闭枚举", tags:["规范"], created:"2026-12-28", updated:"2026-12-29", completed:"2026-12-29", body:"### 结论\n稳定 id 与文件名解耦；状态、优先级、渠道使用固定枚举；所有结构化字段写入 frontmatter，禁用行内字段。"},
-  {id:"task-20261229-003", title:"设计 Bases 视图与筛选规则", path:"01_任务/20261229-003-Bases视图规则.md", type:"task", status:"blocked", project:"ontoops", priority:"P0", progress:30, due:"2026-12-30", blocked_by:"task-20261229-004", block_reason:"需先确认数据库容器形态，视图筛选条件依赖字段归属", dod:"任务库、知识条目库、选题库三个 .base 文件可用", tags:["Bases","数据库"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 待决\n视图按目录与属性双重筛选，避免依赖 file.backlinks。\n\n### 关联\n上游阻塞 [[20261229-004-确认数据库容器形态]]；决策记录 [[决策-20261229-采用原生Bases]]。"},
-  {id:"task-20261229-004", title:"确认数据库容器形态", path:"01_任务/20261229-004-确认数据库容器形态.md", type:"task", status:"doing", project:"ontoops", priority:"P0", progress:85, due:"2026-12-30", blocked_by:"", block_reason:"", dod:"明确采用原生 Bases 还是外部 SQLite 桥接", tags:["架构"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 结论\n采用原生 Bases，结构化字段落在记录卡 frontmatter。\n\n### 决策依据\n见 [[决策-20261229-采用原生Bases]]。"},
-  {id:"task-20261226-003", title:"校验卡片视图行内编辑限制", path:"01_任务/20261226-003-校验卡片视图.md", type:"task", status:"doing", project:"ontoops", priority:"P2", progress:40, due:"2026-12-28", blocked_by:"", block_reason:"", dod:"记录卡片视图与表格视图的编辑能力差异", tags:["Bases"], created:"2026-12-26", updated:"2026-12-29", completed:"", body:"### 核查结果\n表格视图支持单元格编辑并写回笔记；卡片视图点击属性仅打开笔记，不支持行内修改。"},
-  {id:"task-20261229-005", title:"整理第四章 GraphRAG 对比材料", path:"01_任务/20261229-005-GraphRAG对比材料.md", type:"task", status:"doing", project:"专著第四章", priority:"P1", progress:55, due:"2027-01-10", blocked_by:"", block_reason:"", dod:"schema 驱动方式对比表成形", tags:["GraphRAG","专著"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 素材\n关联知识条目 [[20261220-001-GraphRAG schema 驱动对比]]。"},
-  {id:"task-20261229-006", title:"撰写「本体推理机规则分层」初稿", path:"01_任务/20261229-006-规则分层初稿.md", type:"task", status:"todo", project:"本体与AI", priority:"P2", progress:0, due:"2027-01-15", blocked_by:"", block_reason:"", dod:"初稿 3000 字并配示意图", tags:["公众号","推理"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 提纲\n从规则分层与可解释性切入，关联选题 [[20261229-002-用本体推理机做可解释规则分层]]。"},
-  {id:"task-20261229-008", title:"补齐周复盘模板", path:"01_任务/20261229-008-周复盘模板.md", type:"task", status:"blocked", project:"ontoops", priority:"P2", progress:10, due:"2026-12-31", blocked_by:"task-20261229-003", block_reason:"需先确定周统计依赖的视图口径", dod:"模板可自动汇总新建、完成、阻塞与逾期数", tags:["复盘"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 说明\n周复盘叙述文档存放于 00_复盘/，统计数字由 Bases 汇总提供。"},
-  {id:"task-20261224-007", title:"梳理 ontoOps 脱敏规则", path:"01_任务/20261224-007-ontoOps脱敏规则.md", type:"task", status:"done", project:"ontoops", priority:"P1", progress:100, due:"2026-12-26", blocked_by:"", block_reason:"", dod:"形成脱敏规则清单", tags:["ontoOps"], created:"2026-12-24", updated:"2026-12-27", completed:"2026-12-27", body:"### 输出\n已归档至项目笔记的规范区块。"}
+  {id:"task-20261229-001", title:"完成 Obsidian 工作台插件原型", path:"02_任务/20261229-001-工作台插件原型.md", type:"task", status:"doing", project:"ontoops", priority:"P1", progress:60, due:"2026-12-31", blocked_by:"", block_reason:"", dod:"可在测试 vault 中打开自定义视图并写入 frontmatter", tags:["工具","插件"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 范围\n实现任务记录卡的读取与状态写入，沿用 Vault.process 保留手写正文。\n\n### 关联\n项目归属 [[20261226-001-ontoOps 工作台]]；结构设计见 [[方案-数据存储设计]]。"},
+  {id:"task-20261229-002", title:"定义 frontmatter 字段规范", path:"02_任务/20261229-002-frontmatter字段规范.md", type:"task", status:"done", project:"ontoops", priority:"P0", progress:100, due:"2026-12-28", blocked_by:"", block_reason:"", dod:"通用字段与分类字段形成封闭枚举", tags:["规范"], created:"2026-12-28", updated:"2026-12-29", completed:"2026-12-29", body:"### 结论\n稳定 id 与文件名解耦；状态、优先级、渠道使用固定枚举；所有结构化字段写入 frontmatter，禁用行内字段。"},
+  {id:"task-20261229-003", title:"设计 Bases 视图与筛选规则", path:"02_任务/20261229-003-Bases视图规则.md", type:"task", status:"blocked", project:"ontoops", priority:"P0", progress:30, due:"2026-12-30", blocked_by:"task-20261229-004", block_reason:"需先确认数据库容器形态，视图筛选条件依赖字段归属", dod:"任务库、知识条目库、选题库三个 .base 文件可用", tags:["Bases","数据库"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 待决\n视图按目录与属性双重筛选，避免依赖 file.backlinks。\n\n### 关联\n上游阻塞 [[20261229-004-确认数据库容器形态]]；决策记录 [[决策-20261229-采用原生Bases]]。"},
+  {id:"task-20261229-004", title:"确认数据库容器形态", path:"02_任务/20261229-004-确认数据库容器形态.md", type:"task", status:"doing", project:"ontoops", priority:"P0", progress:85, due:"2026-12-30", blocked_by:"", block_reason:"", dod:"明确采用原生 Bases 还是外部 SQLite 桥接", tags:["架构"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 结论\n采用原生 Bases，结构化字段落在记录卡 frontmatter。\n\n### 决策依据\n见 [[决策-20261229-采用原生Bases]]。"},
+  {id:"task-20261226-003", title:"校验卡片视图行内编辑限制", path:"02_任务/20261226-003-校验卡片视图.md", type:"task", status:"doing", project:"ontoops", priority:"P2", progress:40, due:"2026-12-28", blocked_by:"", block_reason:"", dod:"记录卡片视图与表格视图的编辑能力差异", tags:["Bases"], created:"2026-12-26", updated:"2026-12-29", completed:"", body:"### 核查结果\n表格视图支持单元格编辑并写回笔记；卡片视图点击属性仅打开笔记，不支持行内修改。"},
+  {id:"task-20261229-005", title:"整理第四章 GraphRAG 对比材料", path:"02_任务/20261229-005-GraphRAG对比材料.md", type:"task", status:"doing", project:"专著第四章", priority:"P1", progress:55, due:"2027-01-10", blocked_by:"", block_reason:"", dod:"schema 驱动方式对比表成形", tags:["GraphRAG","专著"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 素材\n关联知识条目 [[20261220-001-GraphRAG schema 驱动对比]]。"},
+  {id:"task-20261229-006", title:"撰写「本体推理机规则分层」初稿", path:"02_任务/20261229-006-规则分层初稿.md", type:"task", status:"todo", project:"本体与AI", priority:"P2", progress:0, due:"2027-01-15", blocked_by:"", block_reason:"", dod:"初稿 3000 字并配示意图", tags:["公众号","推理"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 提纲\n从规则分层与可解释性切入，关联选题 [[20261229-002-用本体推理机做可解释规则分层]]。"},
+  {id:"task-20261229-008", title:"补齐周复盘模板", path:"02_任务/20261229-008-周复盘模板.md", type:"task", status:"blocked", project:"ontoops", priority:"P2", progress:10, due:"2026-12-31", blocked_by:"task-20261229-003", block_reason:"需先确定周统计依赖的视图口径", dod:"模板可自动汇总新建、完成、阻塞与逾期数", tags:["复盘"], created:"2026-12-29", updated:"2026-12-29", completed:"", body:"### 说明\n周复盘叙述文档存放于 07_复盘/，统计数字由 Bases 汇总提供。"},
+  {id:"task-20261224-007", title:"梳理 ontoOps 脱敏规则", path:"02_任务/20261224-007-ontoOps脱敏规则.md", type:"task", status:"done", project:"ontoops", priority:"P1", progress:100, due:"2026-12-26", blocked_by:"", block_reason:"", dod:"形成脱敏规则清单", tags:["ontoOps"], created:"2026-12-24", updated:"2026-12-27", completed:"2026-12-27", body:"### 输出\n已归档至项目笔记的规范区块。"}
 ];
 
 var knowledge = [
-  {id:"note-20261220-001", title:"GraphRAG schema 驱动方式对比", path:"02_知识条目/20261220-001-GraphRAG schema 驱动对比.md", status:"structured", domain:"GraphRAG", source:"[[20261229-005-GraphRAG对比材料]]", tags:["GraphRAG","第四章"], created:"2026-12-20", updated:"2026-12-29", body:"### 摘要\n对比 schema 显式约束与隐式抽取在实体一致性与召回上的差异，供专著第四章使用。"},
-  {id:"note-20261225-002", title:"Ontology 推理机与规则分层实践", path:"02_知识条目/20261225-002-推理机与规则分层.md", status:"reading", domain:"本体工程", source:"", tags:["推理","规则"], created:"2026-12-25", updated:"2026-12-28", body:"### 摘要\n整理 rule tier 分层与冲突消解策略，对应公众号选题。"},
-  {id:"note-20261229-003", title:"Obsidian Bases 语法与能力边界", path:"02_知识条目/20261229-003-Bases能力边界.md", status:"done", domain:"工程实践", source:"官方文档", tags:["Bases","Obsidian"], created:"2026-12-29", updated:"2026-12-29", body:"### 摘要\n.base 仅保存视图、筛选、公式与汇总；不读取正文；表格可单元格编辑；卡片视图不支持行内编辑。"},
-  {id:"note-20261229-004", title:"数据库容器形态调研纪要（待裁定）", path:"02_知识条目/20261229-004-数据库容器形态调研.md", status:"inbox", domain:"工程实践", source:"", tags:["Bases","架构","待裁定"], created:"2026-12-29", updated:"2026-12-29", body:"### 待裁定建议\n为严格满足 md 与数据库物理分离的设定，建议改用外部 SQLite 加桥接插件存放结构化记录，.base 仅作展示层。\n\n### 冲突提示\n该建议与《决策-采用原生 Bases》结论相反，尚未归档或确认，需人工裁定后再更新。"}
+  {id:"note-20261220-001", title:"GraphRAG schema 驱动方式对比", path:"03_知识条目/20261220-001-GraphRAG schema 驱动对比.md", status:"structured", domain:"GraphRAG", source:"[[20261229-005-GraphRAG对比材料]]", tags:["GraphRAG","第四章"], created:"2026-12-20", updated:"2026-12-29", body:"### 摘要\n对比 schema 显式约束与隐式抽取在实体一致性与召回上的差异，供专著第四章使用。"},
+  {id:"note-20261225-002", title:"Ontology 推理机与规则分层实践", path:"03_知识条目/20261225-002-推理机与规则分层.md", status:"reading", domain:"本体工程", source:"", tags:["推理","规则"], created:"2026-12-25", updated:"2026-12-28", body:"### 摘要\n整理 rule tier 分层与冲突消解策略，对应公众号选题。"},
+  {id:"note-20261229-003", title:"Obsidian Bases 语法与能力边界", path:"03_知识条目/20261229-003-Bases能力边界.md", status:"done", domain:"工程实践", source:"官方文档", tags:["Bases","Obsidian"], created:"2026-12-29", updated:"2026-12-29", body:"### 摘要\n.base 仅保存视图、筛选、公式与汇总；不读取正文；表格可单元格编辑；卡片视图不支持行内编辑。"},
+  {id:"note-20261229-004", title:"数据库容器形态调研纪要（待裁定）", path:"03_知识条目/20261229-004-数据库容器形态调研.md", status:"inbox", domain:"工程实践", source:"", tags:["Bases","架构","待裁定"], created:"2026-12-29", updated:"2026-12-29", body:"### 待裁定建议\n为严格满足 md 与数据库物理分离的设定，建议改用外部 SQLite 加桥接插件存放结构化记录，.base 仅作展示层。\n\n### 冲突提示\n该建议与《决策-采用原生 Bases》结论相反，尚未归档或确认，需人工裁定后再更新。"}
 ];
 
 var topics = [
-  {id:"topic-20261229-001", title:"为什么我把工作台做回 Obsidian", path:"03_选题/20261229-001-工作台做回Obsidian.md", status:"idea", channel:"公众号", due:"2027-01-08", tags:["本体与AI","工具"], created:"2026-12-29", updated:"2026-12-29", body:"### 立意\n从托管工作台与本地知识库的约束冲突讲起，落到单一真相源。"},
-  {id:"topic-20261229-002", title:"用本体推理机做可解释的规则分层", path:"03_选题/20261229-002-用本体推理机做可解释规则分层.md", status:"writing", channel:"公众号", due:"2027-01-15", tags:["本体与AI","推理"], created:"2026-12-29", updated:"2026-12-29", body:"### 关联任务\n[[20261229-006-规则分层初稿]]；关联知识条目 [[20261225-002-推理机与规则分层]]。"}
+  {id:"topic-20261229-001", title:"为什么我把工作台做回 Obsidian", path:"04_选题/20261229-001-工作台做回Obsidian.md", status:"idea", channel:"公众号", due:"2027-01-08", tags:["本体与AI","工具"], created:"2026-12-29", updated:"2026-12-29", body:"### 立意\n从托管工作台与本地知识库的约束冲突讲起，落到单一真相源。"},
+  {id:"topic-20261229-002", title:"用本体推理机做可解释的规则分层", path:"04_选题/20261229-002-用本体推理机做可解释规则分层.md", status:"writing", channel:"公众号", due:"2027-01-15", tags:["本体与AI","推理"], created:"2026-12-29", updated:"2026-12-29", body:"### 关联任务\n[[20261229-006-规则分层初稿]]；关联知识条目 [[20261225-002-推理机与规则分层]]。"}
 ];
 
 var projects = [
   {id:"prj-ontoops", key:"ontoops", name:"ontoOps 工作台", status:"进行中", progress:72, due:"2026-12-31", milestone:"v1 可用：frontmatter 规范加任务看板", risk:"Bases 卡片视图不支持行内编辑，需统一走表格视图", decision:"采用原生 Bases，结构化字段存于 frontmatter"},
   {id:"prj-thesis", key:"专著第四章", name:"专著第四章", status:"进行中", progress:45, due:"2027-01-10", milestone:"GraphRAG schema 驱动方式对比表成形", risk:"原始文献口径不一致，需统一术语", decision:"按显式约束、隐式抽取、混合三类组织对比"},
-  {id:"prj-wechat", key:"本体与AI", name:"公众号 本体与AI", status:"待启动", progress:20, due:"2027-01-15", milestone:"规则分层初稿完成", risk:"选题与任务未建立稳定双链", decision:"选题先入 03_选题/，成稿关联叙述文档"}
+  {id:"prj-wechat", key:"本体与AI", name:"公众号 本体与AI", status:"待启动", progress:20, due:"2027-01-15", milestone:"规则分层初稿完成", risk:"选题与任务未建立稳定双链", decision:"选题先入 04_选题/，成稿关联叙述文档"}
 ];
 
 var docs = {
@@ -797,7 +797,7 @@ function rulesCard() {
 }
 /* ===== AI 工作入口：只读知识库访问层 ===== */
 var KB = {
-  scope: ["00_项目/", "00_复盘/", "01_任务/", "02_知识条目/", "03_选题/", "04_方案文档/", "00_数据库/"],
+  scope: ["00_Inbox/", "01_项目/", "02_任务/", "03_知识条目/", "04_选题/", "05_方案文档/", "06_数据库/", "07_复盘/"],
   entries: function() {
     var list = tasks.concat(knowledge, topics).map(function(x){
       return {ref:x.id, title:x.title, path:x.path, kind:x.type, status:x.status,
@@ -807,13 +807,13 @@ var KB = {
               raw:x};
     });
     projects.forEach(function(p){
-      list.push({ref:"prj:" + p.id, title:p.name, path:"00_项目/" + p.id + ".md", kind:"project", status:p.status,
+      list.push({ref:"prj:" + p.id, title:p.name, path:"01_项目/" + p.id + ".md", kind:"project", status:p.status,
                  tags:[], domain:"", project:p.key, updated:"",
                  text:[p.name, p.milestone, p.risk, p.decision].join(" "), raw:p});
     });
     Object.keys(docs).forEach(function(k){
       var d = docs[k];
-      list.push({ref:"doc:" + k, title:d.title, path:"04_方案文档/" + d.title + ".md", kind:"doc", status:d.status,
+      list.push({ref:"doc:" + k, title:d.title, path:"05_方案文档/" + d.title + ".md", kind:"doc", status:d.status,
                  tags:[], domain:d.domain || "", project:"", updated:d.updated || "",
                  text:d.html.replace(/<[^>]+>/g, " "), raw:d});
     });
@@ -898,8 +898,8 @@ var AGENT = {
         res.title = "知识库中存在两处相互冲突的结论，需人工裁定";
         res.paragraphs = ["两处记录对「数据库容器形态」给出相反结论，Agent 并列呈现依据，不擅自选边或合并表述。"];
         res.bullets = [
-          "《" + d1.title + "》（04_方案文档，状态：" + d1.status + "，更新于 " + d1.updated + "）：采用原生 Bases 作为结构化管理层，结构化字段落在 frontmatter。",
-          "《" + d2.title + "》（02_知识条目，状态：" + d2.status + "，更新于 " + d2.updated + "）：建议改用外部 SQLite 加桥接插件，实现 md 与数据库物理分离。"
+          "《" + d1.title + "》（05_方案文档，状态：" + d1.status + "，更新于 " + d1.updated + "）：采用原生 Bases 作为结构化管理层，结构化字段落在 frontmatter。",
+          "《" + d2.title + "》（03_知识条目，状态：" + d2.status + "，更新于 " + d2.updated + "）：建议改用外部 SQLite 加桥接插件，实现 md 与数据库物理分离。"
         ];
         res.warnings.push("冲突未消除前，涉及该结论的回答只并列呈现依据。确认后请更新其中一处（将待裁定纪要归档或标记否决），再让 Agent 引用。");
         collect([d1, d2]);
@@ -914,7 +914,7 @@ var AGENT = {
         res.level = "conflict"; res.flag = "发现口径冲突";
         res.title = "项目进度字段与任务进度均值不一致";
         res.paragraphs = ["项目笔记记录 progress 为 " + pj.progress + "%，而其名下 " + ptasks.length + " 条任务的 progress 均值为 " + avg + "%，差值 " + (pj.progress - avg) + " 个百分点。"];
-        res.bullets = ["项目笔记（00_项目/prj-ontoops.md）：人工填报 progress " + pj.progress + "%。", "任务记录卡（01_任务/*.md）：由 frontmatter progress 字段聚合得到 " + avg + "%。"];
+        res.bullets = ["项目笔记（01_项目/prj-ontoops.md）：人工填报 progress " + pj.progress + "%。", "任务记录卡（02_任务/*.md）：由 frontmatter progress 字段聚合得到 " + avg + "%。"];
         res.warnings.push("两处口径不一致，Agent 不改写任一数值。请确认以人工评估还是任务均值为准，并统一统计口径。");
         collect(ptasks.concat([byRef("prj:prj-ontoops")]));
         return res;
@@ -925,7 +925,7 @@ var AGENT = {
     if (/(工时|耗时|时长|负责人|团队|成员|会议纪要|邮件|打卡|日程安排)/.test(q)) {
       return insufficient("知识库中没有支撑该问题的数据",
         "已检索只读白名单内的记录卡 frontmatter、正文与叙述文档，未找到对应字段或记录。",
-        "如需支持此类问题，可在任务记录卡补充 owner、estimated_hours、actual_hours 字段，并把纪要放入 00_复盘/ 或 04_方案文档/。");
+        "如需支持此类问题，可在任务记录卡补充 owner、estimated_hours、actual_hours 字段，并把纪要放入 07_复盘/ 或 05_方案文档/。");
     }
 
     if (intent === "qa") {
@@ -1120,14 +1120,14 @@ function setView(v) {
   var meta = {
     overview:["总览与预警","本地 Markdown 为唯一物理存储，Bases 负责结构化组织与编辑入口"],
     ai:["AI 工作入口 · 知识库 Agent 对话","只读访问白名单目录，回答附依据来源，信息不足或口径冲突显式提示"],
-    tasks:["任务收口 · 数据库视图","数据库-任务.base · 数据源：01_任务/*.md 的 frontmatter"],
-    projects:["项目跟进","00_项目/ 项目笔记 · 里程碑、进度、风险与决策记录"],
-    knowledge:["资料归集 · 数据库视图","数据库-知识条目.base · 数据源：02_知识条目/*.md 的 frontmatter"],
-    review:["成果复盘","00_复盘/ 周复盘叙述文档 · 统计由 Bases 汇总提供"],
-    topics:["选题库 · 数据库视图","数据库-选题.base · 数据源：03_选题/*.md 的 frontmatter"],
+    tasks:["任务收口 · 数据库视图","数据库-任务.base · 数据源：02_任务/*.md 的 frontmatter"],
+    projects:["项目跟进","01_项目/ 项目笔记 · 里程碑、进度、风险与决策记录"],
+    knowledge:["资料归集 · 数据库视图","数据库-知识条目.base · 数据源：03_知识条目/*.md 的 frontmatter"],
+    review:["成果复盘","07_复盘/ 周复盘叙述文档 · 统计由 Bases 汇总提供"],
+    topics:["选题库 · 数据库视图","数据库-选题.base · 数据源：04_选题/*.md 的 frontmatter"],
     board:["任务看板","按 status 分组的任务视图，受 WIP 上限约束"],
-    "doc-design":["方案-数据存储设计","叙述文档 · 04_方案文档/方案-数据存储设计.md"],
-    "doc-decision":["决策-采用原生 Bases","叙述文档 · 04_方案文档/决策-20261229-采用原生Bases.md"]
+    "doc-design":["方案-数据存储设计","叙述文档 · 05_方案文档/方案-数据存储设计.md"],
+    "doc-decision":["决策-采用原生 Bases","叙述文档 · 05_方案文档/决策-20261229-采用原生Bases.md"]
   };
   document.getElementById("headerTitle").textContent = meta[v][0];
   document.getElementById("headerSub").textContent = meta[v][1];
@@ -1191,7 +1191,7 @@ function renderOverview() {
       '<div class="card">' + ring(doing, WIP_LIMIT, "--primary") + '<div class="card-text"><div class="card-label">进行中</div><div class="card-value">' + doing + '</div><div class="card-hint">WIP 阈值 ' + WIP_LIMIT + ' 条</div></div></div>' +
       '<div class="card">' + ring(blocked.length, 5, "--red") + '<div class="card-text"><div class="card-label">阻塞</div><div class="card-value" style="color:var(--red)">' + blocked.length + '</div><div class="card-hint">须填写上游与原因</div></div></div>' +
       '<div class="card">' + ring(late.length, 5, "--accent") + '<div class="card-text"><div class="card-label">逾期</div><div class="card-value" style="color:var(--accent)">' + late.length + '</div><div class="card-hint">按 due 与状态派生</div></div></div>' +
-      '<div class="card">' + ring(pendingTopics, 5, "--primary") + '<div class="card-text"><div class="card-label">待发选题</div><div class="card-value">' + pendingTopics + '</div><div class="card-hint">03_选题/ 记录卡</div></div></div>' +
+      '<div class="card">' + ring(pendingTopics, 5, "--primary") + '<div class="card-text"><div class="card-label">待发选题</div><div class="card-value">' + pendingTopics + '</div><div class="card-hint">04_选题/ 记录卡</div></div></div>' +
     '</div>' + charts +
     '<div class="split-2">' +
       '<div class="panel"><div class="panel-head"><div class="panel-title">待办清单</div><span class="panel-sub">按当前时间范围与搜索条件</span></div><div class="panel-body">' + (todayList || '<div class="empty">无匹配待办</div>') + '</div></div>' +
@@ -1201,7 +1201,7 @@ function renderOverview() {
     '<div class="panel"><div class="panel-head"><div><div class="panel-title">本周完成</div><div class="panel-sub">任务记录卡 completed 字段驱动</div></div><button class="btn" data-goto="tasks">查看任务库</button></div><div class="panel-body">' + (doneRows || '<div class="empty">本周暂无完成记录</div>') + '</div></div>';
 }
 function renderTable(kind) {
-  var noteBar = '<div class="note-bar">结构化视图来自 <span class="mono">00_数据库/数据库-' + (kind === "tasks" ? "任务" : kind === "knowledge" ? "知识条目" : "选题") + '.base</span>；记录本体存于对应目录的 md frontmatter，点击行可查看属性与正文。</div>';
+  var noteBar = '<div class="note-bar">结构化视图来自 <span class="mono">06_数据库/数据库-' + (kind === "tasks" ? "任务" : kind === "knowledge" ? "知识条目" : "选题") + '.base</span>；记录本体存于对应目录的 md frontmatter，点击行可查看属性与正文。</div>';
   var filters = "";
   if (kind === "tasks") {
     var projectsList = ["all"].concat(tasks.map(function(t){ return t.project; }).filter(function(v,i,a){ return a.indexOf(v) === i; }));
@@ -1262,10 +1262,10 @@ function renderTable(kind) {
 }
 function renderKnowledgeStats() {
   var groups = [
-    {label:"01_任务", value:tasks.length, color:"--c1"},
-    {label:"02_知识条目", value:knowledge.length, color:"--c2"},
-    {label:"03_选题", value:topics.length, color:"--c3"},
-    {label:"04_方案文档", value:Object.keys(docs).length, color:"--c5"}
+    {label:"02_任务", value:tasks.length, color:"--c1"},
+    {label:"03_知识条目", value:knowledge.length, color:"--c2"},
+    {label:"04_选题", value:topics.length, color:"--c3"},
+    {label:"05_方案文档", value:Object.keys(docs).length, color:"--c5"}
   ];
   var domains = ["GraphRAG","本体工程","工程实践"].map(function(d, i){
     return {label:d, value:knowledge.filter(function(k){ return k.domain === d; }).length, color:["--c1","--c2","--c3"][i]};
@@ -1330,10 +1330,10 @@ function renderReview() {
       '<div class="card"><div class="card-text"><div class="card-label">累计完成</div><div class="card-value">' + done + '</div><div class="card-hint">按 completed 字段</div></div></div>' +
       '<div class="card"><div class="card-text"><div class="card-label">阻塞未解</div><div class="card-value" style="color:var(--red)">' + blocked + '</div><div class="card-hint">需写入复盘问题</div></div></div>' +
       '<div class="card"><div class="card-text"><div class="card-label">逾期项</div><div class="card-value" style="color:var(--accent)">' + late + '</div><div class="card-hint">需调整排期</div></div></div>' +
-      '<div class="card"><div class="card-text"><div class="card-label">关联选题</div><div class="card-value">' + topics.length + '</div><div class="card-hint">03_选题/ 记录卡</div></div></div>' +
+      '<div class="card"><div class="card-text"><div class="card-label">关联选题</div><div class="card-value">' + topics.length + '</div><div class="card-hint">04_选题/ 记录卡</div></div></div>' +
     '</div>' + charts +
     '<div class="split-2">' +
-      '<div class="panel"><div class="panel-head"><div><div class="panel-title">工作复盘检查清单</div><div class="panel-sub">对应 FR-07 · 00_复盘/2026-W53.md</div></div><button class="btn btn-accent" id="startReview">开始复盘</button></div><div class="panel-body">' + checklist + '</div></div>' +
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">工作复盘检查清单</div><div class="panel-sub">对应 FR-07 · 07_复盘/2026-W53.md</div></div><button class="btn btn-accent" id="startReview">开始复盘</button></div><div class="panel-body">' + checklist + '</div></div>' +
       '<div class="panel"><div class="panel-head"><div class="panel-title">关键成果清单</div><span class="panel-sub">来自已完成记录卡</span></div><div class="panel-body">' +
         tasks.filter(function(t){ return t.status === "done" && matched(t); }).map(function(t){
           return '<div class="issue-row"><span class="issue-tag b-done">已完成</span><div class="issue-main"><div><span class="link" data-open="' + esc(t.id) + '">' + esc(t.title) + '</span></div><div class="issue-meta">' + esc(t.project) + ' · ' + esc(t.completed) + '</div></div></div>';
@@ -1408,14 +1408,14 @@ function openReviewDrawer() {
   var blocked = tasks.filter(function(t){ return t.status === "blocked"; });
   var late = tasks.filter(isLate);
   openDrawer(
-    '<div class="drawer-head"><div><div class="drawer-title">生成周复盘 · 2026-W53</div><div class="mono">00_复盘/2026-W53.md</div></div><button class="btn" id="closeDrawer">关闭</button></div>' +
+    '<div class="drawer-head"><div><div class="drawer-title">生成周复盘 · 2026-W53</div><div class="mono">07_复盘/2026-W53.md</div></div><button class="btn" id="closeDrawer">关闭</button></div>' +
     '<div class="drawer-section"><h3>本周汇总（由 Bases 视图提供）</h3><dl class="kv">' +
     '<dt>新建记录</dt><dd>' + tasks.filter(function(t){ return t.created >= "2026-12-26"; }).length + ' 条</dd>' +
     '<dt>已完成</dt><dd>' + done.length + ' 条</dd>' +
     '<dt>阻塞项</dt><dd>' + blocked.length + ' 条</dd>' +
     '<dt>逾期项</dt><dd>' + late.length + ' 条</dd></dl></div>' +
     '<div class="drawer-section"><h3>建议写入的复盘要点</h3><div class="prose"><h4>目标完成情况</h4><p>' + done.map(function(t){ return esc(t.title); }).join("；") + '。</p><h4>问题与改进</h4><p>' + blocked.map(function(t){ return esc(t.title) + '（' + esc(t.block_reason) + '）'; }).join("；") + '。</p><h4>下周工作安排</h4><p>优先解除上游阻塞，把进行中任务数收敛到 ' + WIP_LIMIT + ' 条以内。</p></div></div>' +
-    '<div class="drawer-section"><div class="note-bar" style="margin:0">这是静态演示；实际插件会通过 Vault.create 或 Vault.modify 写入 00_复盘/ 下的叙述文档，统计数字来自 .base 汇总。</div></div>'
+    '<div class="drawer-section"><div class="note-bar" style="margin:0">这是静态演示；实际插件会通过 Vault.create 或 Vault.modify 写入 07_复盘/ 下的叙述文档，统计数字来自 .base 汇总。</div></div>'
   );
 }
 document.addEventListener("click", function(e){
@@ -1481,7 +1481,7 @@ document.addEventListener("click", function(e){
     var title = prompt("快速捕获：输入新任务标题（保存至 00_Inbox/）");
     if (title && title.trim()) {
       var id = "task-20261229-" + String(tasks.length + 10).padStart(3,"0");
-      tasks.unshift({id:id, title:title.trim(), path:"00_Inbox/" + id.slice(5) + "-" + title.trim().slice(0,14) + ".md", type:"task", status:"todo", project:"未归属", priority:"P2", progress:0, due:"", blocked_by:"", block_reason:"", dod:"", tags:["inbox"], created:TODAY, updated:TODAY, completed:"", body:"### 说明\n待整理至 01_任务/ 并补齐必填字段。"});
+      tasks.unshift({id:id, title:title.trim(), path:"00_Inbox/" + id.slice(5) + "-" + title.trim().slice(0,14) + ".md", type:"task", status:"todo", project:"未归属", priority:"P2", progress:0, due:"", blocked_by:"", block_reason:"", dod:"", tags:["inbox"], created:TODAY, updated:TODAY, completed:"", body:"### 说明\n待整理至 02_任务/ 并补齐必填字段。"});
       reindex(); setView("tasks");
     }
   }
@@ -1548,7 +1548,7 @@ var CHAT = (function(){
         {id:uid("u"), role:"user", text:"数据存储采用什么方案？", time:"20:45"},
         {id:uid("a"), role:"agent", mode:"cli", status:"done", time:"20:45", tools:[
           {id:uid("t"), name:"kb.list_scope", args:KB.scope.join(" "), status:"success", duration:"0.1s", detail:"目录 7 个"},
-          {id:uid("t"), name:"cli.run", args:'codebuddy -r cli-vault-8f2a -p "数据存储采用什么方案？"', status:"success", duration:"2.1s", detail:"退出码 0 · CLI v" + CLI_VERSION}
+          {id:uid("t"), name:"cli.run", args:'pi --session cli-vault-8f2a -p "数据存储采用什么方案？"', status:"success", duration:"2.1s", detail:"退出码 0 · CLI v" + CLI_VERSION}
         ], text:answerText(r4), answer:r4}
       ]},
       {id:"sess-20261228-03", title:"GraphRAG 资料检索", time:"昨天 18:12", cliSessionId:"", messages:[
@@ -1585,7 +1585,7 @@ var CHAT = (function(){
     function add(n, a){ list.push({id:uid("tool"), name:n, args:a, status:"queued", duration:"", detail:"", error:""}); }
     if (mode === "cli") {
       add("kb.list_scope", KB.scope.join(" "));
-      add("cli.run", (active().cliSessionId ? "codebuddy -r " + active().cliSessionId : "codebuddy -p --session-id <id>") + ' "' + q + '"');
+      add("cli.run", (active().cliSessionId ? "pi --session " + active().cliSessionId : "pi -p --session-id <id>") + ' "' + q + '"');
       return list;
     }
     add("kb.list_scope", KB.scope.join(" "));
@@ -1681,7 +1681,7 @@ var CHAT = (function(){
       el.innerHTML = banner + s.messages.map(function(m){
         if (m.role === "user") return '<div class="msg user"><div class="user-wrap"><div class="user-bubble">' + esc(m.text) + '</div><div class="msg-time">' + esc(m.time || "") + '</div></div></div>';
         return '<div class="msg agent"><div class="avatar">A</div><div class="agent-main">' +
-          '<div class="msg-head"><span class="msg-agent-name">' + (m.mode === "cli" ? "WorkBuddy CLI" : "知识库 Agent") + '</span>' + renderFlag(m) +
+          '<div class="msg-head"><span class="msg-agent-name">' + (m.mode === "cli" ? "pi-agent" : "知识库 Agent") + '</span>' + renderFlag(m) +
           '<span class="msg-time">' + esc(m.time || "") + '</span>' +
           '<span class="msg-actions"><button class="mini-btn" data-chat-copy="' + esc(m.id) + '">复制</button>' +
           (m.status !== "streaming" ? '<button class="mini-btn" data-chat-retry="' + esc(m.id) + '">重试</button>' : "") + '</span></div>' +

@@ -3,7 +3,7 @@
   "name": "Obsidian Workbench Agent",
   "version": "0.2.0",
   "minAppVersion": "1.11.4",
-  "description": "Three-pane local knowledge workbench with menu navigation, knowledge-base agent chat, and WorkBuddy CLI task execution.",
+  "description": "Three-pane local knowledge workbench with menu navigation, knowledge-base agent chat, and pi-agent CLI task execution.",
   "author": "ATai2",
   "isDesktopOnly": true
 }

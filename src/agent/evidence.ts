@@ -9,7 +9,7 @@ export const PROGRESS_CONFLICT_THRESHOLD = 10;
 export const SCOPE_PREFIX = "已检索范围：";
 export const NO_FABRICATION_NOTE = "按调用边界，Agent 不根据常识推测或编造数值、人员与结论。";
 export const INSUFFICIENT_FIELDS_SUGGESTION =
-  "如需支持此类问题，可在任务记录卡补充 owner、estimated_hours、actual_hours 字段，并把纪要放入 00_复盘/ 或 04_方案文档/。";
+  "如需支持此类问题，可在任务记录卡补充 owner、estimated_hours、actual_hours 字段，并把纪要放入 07_复盘/ 或 05_方案文档/。";
 
 export type EvidenceLevel = "conflict" | "insufficient" | "no_hit";
 
@@ -47,13 +47,13 @@ const MISSING_CONCEPTS: readonly MissingConcept[] = [
     pattern: /(会议纪要|会议记录|参会人)/,
     label: "会议纪要",
     fields: /(meeting|attendees|会议纪要|会议记录)/i,
-    suggestion: "将会议纪要放入 00_复盘/ 或 04_方案文档/，并标注日期与参会人。",
+    suggestion: "将会议纪要放入 07_复盘/ 或 05_方案文档/，并标注日期与参会人。",
   },
   {
     pattern: /(打卡|出勤|日程安排|日程表)/,
     label: "日程安排",
     fields: /(schedule|agenda|日程|打卡|出勤)/i,
-    suggestion: "在 00_复盘/ 补充日程或出勤记录文档。",
+    suggestion: "在 07_复盘/ 补充日程或出勤记录文档。",
   },
 ];
 
@@ -130,14 +130,14 @@ export function fieldNumber(entry: KbEntry, key: string): number | null {
 }
 
 export function isTaskEntry(entry: KbEntry): boolean {
-  return entry.type === "task" || fieldText(entry, "type") === "task" || entry.path.startsWith("01_任务/");
+  return entry.type === "task" || fieldText(entry, "type") === "task" || entry.path.startsWith("02_任务/");
 }
 
 export function isProjectEntry(entry: KbEntry): boolean {
   return (
     entry.type === "project" ||
     fieldText(entry, "type") === "project" ||
-    entry.path.startsWith("00_项目/")
+    entry.path.startsWith("01_项目/")
   );
 }
 
@@ -307,7 +307,7 @@ export function detectConflicts(
         ],
         [
           `《${project.title}》（${project.path}，状态：${fieldText(project, "status") || project.status}，更新于 ${fieldText(project, "updated") || "未填写"}）：人工填报 progress ${projectProgress}%。`,
-          `任务记录卡（01_任务/*.md）：由 frontmatter progress 字段实时聚合得到 ${avg}%（共 ${related.length} 条任务）。`,
+          `任务记录卡（02_任务/*.md）：由 frontmatter progress 字段实时聚合得到 ${avg}%（共 ${related.length} 条任务）。`,
         ],
         ["两处口径不一致，Agent 不改写任一数值。请确认以人工评估还是任务均值为准，并统一统计口径。"],
         dedupeSources([project, ...related]),
@@ -414,7 +414,7 @@ export function enforceEvidenceContract(
     warnings: [...answer.warnings],
   };
 
-  const allowedWithoutSources: readonly string[] = ["refused", "insufficient", "conflict", "no_hit"];
+  const allowedWithoutSources: readonly string[] = ["refused", "insufficient", "conflict", "no_hit", "general"];
   if (result.level === "ok" && result.sources.length === 0) {
     const verdict = buildNoHit(question, visibleScope(ctx, snapshot), "general");
     result.level = verdict.level;
@@ -424,7 +424,7 @@ export function enforceEvidenceContract(
     result.bullets = [...verdict.bullets];
     result.warnings = [...verdict.warnings];
     result.sources = [];
-  } else if (allowedWithoutSources.includes(result.level) && result.sources.length === 0) {
+  } else if (result.level !== "general" && allowedWithoutSources.includes(result.level) && result.sources.length === 0) {
     const text = [...result.paragraphs, ...result.warnings].join(" ");
     if (!text.includes(SCOPE_PREFIX)) {
       result.paragraphs.push(scopeDescription(visibleScope(ctx, snapshot)));

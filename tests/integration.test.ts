@@ -54,7 +54,7 @@ test("integration: test vault snapshot respects whitelist and records parse erro
   assert.ok(snapshot.entries.length >= 10);
   assert.ok(snapshot.parseErrors.some((e) => e.path.includes("解析失败样例")));
   assert.equal(inScope("_templates/任务模板.md"), false);
-  assert.equal(inScope("01_任务/20261229-001-工作台插件原型.md"), true);
+  assert.equal(inScope("02_任务/20261229-001-工作台插件原型.md"), true);
   assert.ok(snapshot.byRef["task-20261229-001"]);
   assert.ok(snapshot.byRef["doc:doc-design"]);
 });
@@ -117,7 +117,7 @@ test("integration: tool chains match agent and CLI contracts", () => {
   assert.ok(first.some((t) => t.name === "cli.run" && t.args.includes("--session-id")));
 
   const resume = planTools("继续", "cli", "cli-vault-8f2a", snapshot.scope);
-  assert.ok(resume.some((t) => t.name === "cli.run" && t.args.includes("-r cli-vault-8f2a")));
+  assert.ok(resume.some((t) => t.name === "cli.run" && t.args.includes("--session cli-vault-8f2a")));
 });
 
 test("integration: CLI command construction is shell-safe", () => {
@@ -125,13 +125,13 @@ test("integration: CLI command construction is shell-safe", () => {
   assert.ok(cmd.includes("-p --session-id s-1"));
   assert.ok(cmd.includes("'\\''"));
   const args = buildSpawnArgs({ prompt: "排查阻塞", sessionId: "s-1", cliSessionId: "cli-abc" });
-  assert.ok(args.includes("-r"));
+  assert.ok(args.includes("--session"));
   assert.ok(args.includes("cli-abc"));
   assert.ok(args.includes("-p"));
 });
 
 test("integration: writer preserves body and enforces draft confirmation", async () => {
-  const path = "01_任务/20261229-001-工作台插件原型.md";
+  const path = "02_任务/20261229-001-工作台插件原型.md";
   const vault = memoryVault(new Map(contents));
   const before = vault.read(path) instanceof Promise ? await vault.read(path) : "";
   const next = await safeUpdateFields(vault, path, { status: "done" });

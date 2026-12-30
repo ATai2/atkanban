@@ -8,6 +8,7 @@ import { ENUMS, SCHEMA_VERSION, validateEntry, validateFieldConstraints, COMMON_
 import {
   adoptDraft,
   createDraftCard,
+  createQuickCapture,
   draftConfirmToken,
   safeUpdateFields,
   type VaultLike,
@@ -91,30 +92,30 @@ const VALID_ENTRY = {
 
 describe("scope: whitelist and path normalization", () => {
   it("normalizes relative, absolute, backslash and traversal paths", () => {
-    assert.equal(normalizePath("./01_任务//测试.md"), "01_任务/测试.md");
+    assert.equal(normalizePath("./02_任务//测试.md"), "02_任务/测试.md");
     assert.equal(normalizePath("\\00_Inbox\\草稿.md"), "00_Inbox/草稿.md");
-    assert.equal(normalizePath("/01_任务/../02_知识条目/笔记.md"), "02_知识条目/笔记.md");
+    assert.equal(normalizePath("/02_任务/../03_知识条目/笔记.md"), "03_知识条目/笔记.md");
     assert.equal(normalizePath("../vault-outside.md"), "");
-    assert.equal(normalizePath("  01_任务/笔记.md  "), "01_任务/笔记.md");
+    assert.equal(normalizePath("  02_任务/笔记.md  "), "02_任务/笔记.md");
   });
 
   it("checks whitelist and excluded directories", () => {
-    assert.equal(inScope("01_任务/20261229-001-任务.md"), true);
+    assert.equal(inScope("02_任务/20261229-001-任务.md"), true);
     assert.equal(inScope("00_Inbox/草稿.md"), true);
-    assert.equal(inScope("00_数据库/数据库-任务.base"), true);
-    assert.equal(inScope("00_项目/prj-ontoops.md"), true);
-    assert.equal(inScope("00_复盘/2026-W53.md"), true);
-    assert.equal(inScope("02_知识条目/笔记.md"), true);
-    assert.equal(inScope("03_选题/选题.md"), true);
-    assert.equal(inScope("04_方案文档/方案-数据存储设计.md"), true);
+    assert.equal(inScope("06_数据库/数据库-任务.base"), true);
+    assert.equal(inScope("01_项目/prj-ontoops.md"), true);
+    assert.equal(inScope("07_复盘/2026-W53.md"), true);
+    assert.equal(inScope("03_知识条目/笔记.md"), true);
+    assert.equal(inScope("04_选题/选题.md"), true);
+    assert.equal(inScope("05_方案文档/方案-数据存储设计.md"), true);
     assert.equal(inScope("_templates/任务模板.md"), false);
     assert.equal(inScope("_assets/截图.png"), false);
     assert.equal(inScope(".obsidian/app.json"), false);
     assert.equal(inScope("README.md"), false);
-    assert.equal(inScope("../01_任务/任务.md"), false);
+    assert.equal(inScope("../02_任务/任务.md"), false);
     assert.equal(isExcluded("_templates/任务模板.md"), true);
     assert.equal(isExcluded("_assets/图片.png"), true);
-    assert.equal(isExcluded("01_任务/任务.md"), false);
+    assert.equal(isExcluded("02_任务/任务.md"), false);
     assert.deepEqual(DEFAULT_SCOPE.length, 8);
   });
 });
@@ -212,18 +213,18 @@ describe("scope: snapshot and byRef evidence lookup", () => {
     schema_version: SCHEMA_VERSION,
   });
   const files = [
-    "01_任务/20261229-001-工作台插件原型.md",
-    "04_方案文档/方案-数据存储设计.md",
-    "00_项目/prj-ontoops.md",
+    "02_任务/20261229-001-工作台插件原型.md",
+    "05_方案文档/方案-数据存储设计.md",
+    "01_项目/prj-ontoops.md",
     "_templates/任务模板.md",
     "README.md",
-    "01_任务/20261229-999-损坏.md",
+    "02_任务/20261229-999-损坏.md",
   ];
   const contents: Record<string, string> = {
-    "01_任务/20261229-001-工作台插件原型.md": taskContent,
-    "04_方案文档/方案-数据存储设计.md": docContent,
-    "00_项目/prj-ontoops.md": projectContent,
-    "01_任务/20261229-999-损坏.md": "---\nid: broken\nstatus: [unclosed\n---\n残缺正文",
+    "02_任务/20261229-001-工作台插件原型.md": taskContent,
+    "05_方案文档/方案-数据存储设计.md": docContent,
+    "01_项目/prj-ontoops.md": projectContent,
+    "02_任务/20261229-999-损坏.md": "---\nid: broken\nstatus: [unclosed\n---\n残缺正文",
   };
   const readers: KbReaders = {
     read(path) {
@@ -236,10 +237,10 @@ describe("scope: snapshot and byRef evidence lookup", () => {
     assert.equal(snapshot.entries.length, 3);
     assert.equal(snapshot.builtAt, 1700000000000);
     assert.equal(snapshot.parseErrors.length, 1);
-    assert.equal(snapshot.parseErrors[0].path, "01_任务/20261229-999-损坏.md");
+    assert.equal(snapshot.parseErrors[0].path, "02_任务/20261229-999-损坏.md");
     assert.match(snapshot.parseErrors[0].reason, /解析失败/);
     assert.equal(contents["_templates/任务模板.md"], undefined);
-    assert.equal(snapshot.byPath["01_任务/20261229-999-损坏.md"], undefined);
+    assert.equal(snapshot.byPath["02_任务/20261229-999-损坏.md"], undefined);
   });
 
   it("supports id, prefixed and path references in byRef", () => {
@@ -253,16 +254,16 @@ describe("scope: snapshot and byRef evidence lookup", () => {
     assert.deepEqual(task.tags, ["插件"]);
     assert.deepEqual(task.links, ["方案-数据存储设计"]);
     assert.equal(task.body.includes("关联 [[方案-数据存储设计]]"), true);
-    assert.equal(snapshot.byRef["01_任务/20261229-001-工作台插件原型.md"], task);
-    assert.equal(snapshot.byRef["01_任务/20261229-001-工作台插件原型"], task);
+    assert.equal(snapshot.byRef["02_任务/20261229-001-工作台插件原型.md"], task);
+    assert.equal(snapshot.byRef["02_任务/20261229-001-工作台插件原型"], task);
     assert.equal(snapshot.byRef["20261229-001-工作台插件原型.md"], task);
     assert.equal(snapshot.byRef["原型任务"], task);
     assert.equal(snapshot.byRef["doc:doc-20261229-001"], doc);
     assert.equal(snapshot.byRef["doc:方案-数据存储设计"], doc);
-    assert.equal(snapshot.byRef["04_方案文档/方案-数据存储设计.md"], doc);
+    assert.equal(snapshot.byRef["05_方案文档/方案-数据存储设计.md"], doc);
     assert.equal(snapshot.byRef["prj:prj-ontoops"]?.id, "prj-ontoops");
     assert.equal(snapshot.byRef["prj-ontoops"]?.type, "project");
-    assert.equal(snapshot.byPath["04_方案文档/方案-数据存储设计.md"], doc);
+    assert.equal(snapshot.byPath["05_方案文档/方案-数据存储设计.md"], doc);
   });
 });
 
@@ -349,8 +350,8 @@ describe("writer: safeUpdateFields", () => {
 
   it("updates only target fields while preserving body, comments and unknown fields", async () => {
     const vault = new MockVault();
-    vault.files.set("01_任务/20261229-001-原型.md", original);
-    const result = await safeUpdateFields(vault, "01_任务/20261229-001-原型.md", { status: "doing" });
+    vault.files.set("02_任务/20261229-001-原型.md", original);
+    const result = await safeUpdateFields(vault, "02_任务/20261229-001-原型.md", { status: "doing" });
     assert.equal(vault.processCalls, 1);
     assert.equal(result.includes("# 手工保留的注释"), true);
     assert.equal(result.includes("custom_field: 自定义值"), true);
@@ -363,8 +364,8 @@ describe("writer: safeUpdateFields", () => {
 
   it("adds missing fields without disturbing existing ones", async () => {
     const vault = new MockVault();
-    vault.files.set("01_任务/20261229-001-原型.md", original);
-    const result = await safeUpdateFields(vault, "01_任务/20261229-001-原型.md", { priority: "P0" });
+    vault.files.set("02_任务/20261229-001-原型.md", original);
+    const result = await safeUpdateFields(vault, "02_任务/20261229-001-原型.md", { priority: "P0" });
     assert.match(result, /^priority: "?P0"?$/m);
     assert.equal(parseDocument(result).frontmatter.priority, "P0");
     assert.equal(parseDocument(result).frontmatter.status, "todo");
@@ -372,55 +373,55 @@ describe("writer: safeUpdateFields", () => {
 
   it("rejects invalid enums and conditional requirements without writing", async () => {
     const vault = new MockVault();
-    vault.files.set("01_任务/20261229-001-原型.md", original);
+    vault.files.set("02_任务/20261229-001-原型.md", original);
     await assert.rejects(
-      () => safeUpdateFields(vault, "01_任务/20261229-001-原型.md", { priority: "P9" }),
+      () => safeUpdateFields(vault, "02_任务/20261229-001-原型.md", { priority: "P9" }),
       /字段校验失败/,
     );
     await assert.rejects(
-      () => safeUpdateFields(vault, "01_任务/20261229-001-原型.md", { status: "blocked" }),
+      () => safeUpdateFields(vault, "02_任务/20261229-001-原型.md", { status: "blocked" }),
       /blocked_by/,
     );
-    assert.equal(vault.files.get("01_任务/20261229-001-原型.md"), original);
+    assert.equal(vault.files.get("02_任务/20261229-001-原型.md"), original);
   });
 
   it("rejects out-of-scope paths, unsafe keys and parse failures", async () => {
     const vault = new MockVault();
     vault.files.set("_templates/模板.md", original);
-    vault.files.set("01_任务/损坏.md", "---\nid: [unclosed\n---\n残缺");
+    vault.files.set("02_任务/损坏.md", "---\nid: [unclosed\n---\n残缺");
     await assert.rejects(
       () => safeUpdateFields(vault, "_templates/模板.md", { title: "新标题" }),
       /白名单/,
     );
     await assert.rejects(
-      () => safeUpdateFields(vault, "01_任务/20261229-001-原型.md", { ["__proto__"]: "bad" }),
+      () => safeUpdateFields(vault, "02_任务/20261229-001-原型.md", { ["__proto__"]: "bad" }),
       /非法/,
     );
     await assert.rejects(
-      () => safeUpdateFields(vault, "01_任务/损坏.md", { title: "新标题" }),
+      () => safeUpdateFields(vault, "02_任务/损坏.md", { title: "新标题" }),
       /括号未闭合/,
     );
-    assert.equal(vault.files.get("01_任务/损坏.md"), "---\nid: [unclosed\n---\n残缺");
+    assert.equal(vault.files.get("02_任务/损坏.md"), "---\nid: [unclosed\n---\n残缺");
   });
 
   it("rolls back when vault.process fails after validation", async () => {
     const vault = new MockVault();
-    vault.files.set("01_任务/20261229-001-原型.md", original);
+    vault.files.set("02_任务/20261229-001-原型.md", original);
     vault.failNextProcess = true;
     await assert.rejects(
-      () => safeUpdateFields(vault, "01_任务/20261229-001-原型.md", { status: "done" }),
+      () => safeUpdateFields(vault, "02_任务/20261229-001-原型.md", { status: "done" }),
       /模拟 Vault.process 写入失败/,
     );
-    assert.equal(vault.files.get("01_任务/20261229-001-原型.md"), original);
+    assert.equal(vault.files.get("02_任务/20261229-001-原型.md"), original);
   });
 });
 
 describe("writer: createDraftCard and adoptDraft", () => {
   const now = new Date(2026, 11, 29, 10, 0, 0);
-  const basis = [{ ref: "doc:doc-design", title: "方案-数据存储设计", path: "04_方案文档/方案-数据存储设计.md" }];
+  const basis = [{ ref: "doc:doc-design", title: "方案-数据存储设计", path: "05_方案文档/方案-数据存储设计.md" }];
   const draft: TaskDraft = {
     title: "补充字段规范",
-    targetDir: "01_任务/",
+    targetDir: "02_任务/",
     fields: { priority: "P1" },
     basis,
   };
@@ -438,7 +439,7 @@ describe("writer: createDraftCard and adoptDraft", () => {
     assert.equal(parsed.frontmatter.priority, "P1");
     assert.equal(parsed.frontmatter.created, "2026-12-29");
     assert.equal(parsed.links.includes("方案-数据存储设计"), true);
-    assert.equal(content.includes("建议归档目录：01_任务"), true);
+    assert.equal(content.includes("建议归档目录：02_任务"), true);
     assert.deepEqual(validateEntry(parsed.frontmatter), []);
 
     const secondPath = await createDraftCard(vault, draft, { now });
@@ -491,6 +492,35 @@ describe("writer: createDraftCard and adoptDraft", () => {
     await assert.rejects(
       () => createDraftCard(vault, blockedDraft, { now }),
       /blocked_by/,
+    );
+    assert.equal(vault.createCalls, 0);
+  });
+});
+
+
+describe("writer: quick capture", () => {
+  it("creates an inbox task card with stable id and inbox tag", async () => {
+    const vault = new MockVault();
+    const path = await createQuickCapture(vault, "核对本周阻塞项清单", {
+      draftInboxDir: "00_Inbox/",
+      now: new Date(2026, 11, 30, 10, 0, 0),
+    });
+    assert.equal(path, "00_Inbox/20261230-001-核对本周阻塞项清单.md");
+    const content = vault.files.get(path)!;
+    assert.ok(content.includes("id: task-20261230-001"));
+    assert.ok(content.includes("title: 核对本周阻塞项清单"));
+    assert.ok(content.includes("status: todo"));
+    assert.ok(content.includes("priority: P2"));
+    assert.ok(content.includes("- inbox"));
+    assert.ok(content.includes("created: 2026-12-30"));
+  });
+
+  it("rejects empty titles and directories outside the whitelist", async () => {
+    const vault = new MockVault();
+    await assert.rejects(() => createQuickCapture(vault, "   "), /标题不能为空/);
+    await assert.rejects(
+      () => createQuickCapture(vault, "非法目录", { draftInboxDir: "_templates/" }),
+      /白名单/,
     );
     assert.equal(vault.createCalls, 0);
   });

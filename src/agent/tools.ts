@@ -32,6 +32,7 @@ export function planTools(
   mode: "agent" | "cli",
   cliSession: boolean | string | undefined = false,
   scope?: readonly string[],
+  useModel = false,
 ): ToolCall[] {
   const q = String(question ?? "").trim();
   const activeScope = scope && scope.length > 0 ? scope : DEFAULT_SCOPE;
@@ -41,8 +42,8 @@ export function planTools(
     const sessionId = typeof cliSession === "string" ? cliSession.trim() : "";
     const hasSession = typeof cliSession === "string" ? sessionId.length > 0 : Boolean(cliSession);
     const command = hasSession
-      ? `codebuddy -r ${sessionId || "<cliSessionId>"} -p "${escapeQuotes(q)}"`
-      : `codebuddy -p --session-id <id> "${escapeQuotes(q)}"`;
+      ? `pi --session ${sessionId || "<cliSessionId>"} -p "${escapeQuotes(q)}"`
+      : `pi -p --session-id <id> "${escapeQuotes(q)}"`;
     tools.push(makeTool("cli.run", command));
     return tools;
   }
@@ -55,6 +56,9 @@ export function planTools(
     tools.push(makeTool("kb.aggregate", "fields=status,blocked_by,due,progress"));
   } else if (isDraftQuestion(q)) {
     tools.push(makeTool("draft.create", "target=00_Inbox/（仅建议，不写入）"));
+  }
+  if (useModel) {
+    tools.push(makeTool("model.answer", "pi-agent · 白名单快照与来源校验"));
   }
   return tools;
 }

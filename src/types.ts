@@ -4,13 +4,13 @@ import type { TFile } from "obsidian";
 
 export const DEFAULT_SCOPE: readonly string[] = [
   "00_Inbox/",
-  "00_项目/",
-  "00_复盘/",
-  "01_任务/",
-  "02_知识条目/",
-  "03_选题/",
-  "04_方案文档/",
-  "00_数据库/",
+  "01_项目/",
+  "02_任务/",
+  "03_知识条目/",
+  "04_选题/",
+  "05_方案文档/",
+  "06_数据库/",
+  "07_复盘/",
 ] as const;
 
 export const EXCLUDED_PREFIXES: readonly string[] = ["_templates/", "_assets/"] as const;
@@ -54,7 +54,7 @@ export interface KbSnapshot {
 
 /* ===== 回答与证据契约 ===== */
 
-export type AnswerLevel = "ok" | "insufficient" | "conflict" | "no_hit" | "refused";
+export type AnswerLevel = "ok" | "general" | "insufficient" | "conflict" | "no_hit" | "refused";
 
 export interface Answer {
   title: string;
@@ -74,6 +74,11 @@ export interface AgentContext {
   scope?: readonly string[];
 }
 
+export interface ChatTurn {
+  role: "user" | "assistant";
+  text: string;
+}
+
 /* ===== 工具链与对话状态契约 ===== */
 
 export type ToolName =
@@ -81,8 +86,9 @@ export type ToolName =
   | "kb.search"
   | "kb.read"
   | "kb.aggregate"
-  | "cli.run"
-  | "draft.create";
+  | "draft.create"
+  | "model.answer"
+  | "cli.run";
 
 export type ToolStatus = "queued" | "running" | "success" | "error" | "stopped";
 
@@ -107,6 +113,7 @@ export interface ChatMessage {
   status?: MessageStatus;
   tools?: ToolCall[];
   answer?: Answer;
+  focus?: KbRef;
   error?: string;
 }
 
@@ -121,7 +128,7 @@ export interface ChatSession {
 export interface TaskDraft {
   title: string;
   targetDir: string;
-  fields: Record<string, string>;
+  fields: Record<string, unknown>;
   basis: KbRef[];
 }
 
@@ -134,24 +141,14 @@ export interface CliDetection {
   reason: string;
 }
 
-export interface CliAuthCredential {
-  /** Injected into the child process as CODEBUDDY_AUTH_TOKEN. */
-  authToken?: string;
-  /** Injected into the child process as CODEBUDDY_API_KEY. */
-  apiKey?: string;
-  /** Absolute path injected as CODEBUDDY_AUTH_FILE_PATH; the CLI reads the file itself. */
-  authFilePath?: string;
-}
-
 export interface CliRunOptions {
   prompt: string;
   sessionId: string;
   cliSessionId?: string;
+  /** One-shot model prompt: no session, no tools, no extensions, with a system prompt. */
+  oneShot?: boolean;
+  systemPrompt?: string;
   cwd: string;
-  /** Optional credentials supplied by plugin settings; never logged or written to command text. */
-  auth?: CliAuthCredential;
-  /** Optional explicit base URL injected as CODEBUDDY_BASE_URL for private gateways or local proxies. */
-  baseUrl?: string;
   onChunk?: (chunk: string) => void;
   signal?: AbortSignal;
   onSpawn?: (command: string) => void;
@@ -174,6 +171,6 @@ export interface WorkbenchSettings {
   draftInboxDir: string;
   wipLimit: number;
   enableCli: boolean;
-  /** Optional CLI gateway base URL; empty means the CLI default endpoint. Not a secret. */
-  cliBaseUrl: string;
+  /** Generate chat answers with the real pi-agent model instead of the local rule engine. */
+  enableModelAnswer: boolean;
 }

@@ -2,9 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { CliDetection } from "../types";
 
-/** Verified local WorkBuddy CLI binary. */
-export const DEFAULT_CLI_PATH =
-  "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy";
+/** Verified local pi-agent binary. */
+export const DEFAULT_CLI_PATH = "/Users/atai/.bun/bin/pi";
 
 /** Executes a CLI argument list without a shell and returns its combined output. */
 export type CliExecFn = (cliPath: string, args: readonly string[]) => string;
@@ -67,7 +66,7 @@ export function buildSpawnArgs(opts: CliCommandOptions): string[] {
   const prompt = sanitizePrompt(opts.prompt);
   if (opts.cliSessionId) {
     const cliSessionId = validateIdentifier(opts.cliSessionId, "CLI 会话标识");
-    return [cliPath, "-r", cliSessionId, "-p", prompt];
+    return [cliPath, "--session", cliSessionId, "-p", prompt];
   }
   const sessionId = validateIdentifier(opts.sessionId, "会话标识");
   return [cliPath, "-p", "--session-id", sessionId, prompt];
@@ -85,6 +84,34 @@ export function buildCliCommand(opts: CliCommandOptions): string {
     return arg;
   });
   return [cliPath, ...rest].join(" ");
+}
+
+/** Builds a stateless, tool-free argument list for a single model Q&A prompt. */
+export function buildOneShotArgs(opts: {
+  cliPath?: string;
+  systemPrompt: string;
+  prompt: string;
+}): string[] {
+  const cliPath = resolveCliPath(opts.cliPath);
+  const prompt = sanitizePrompt(opts.prompt);
+  return [
+    cliPath, "--no-session", "--no-tools", "--no-mcp", "--no-extensions",
+    "--no-skills", "--no-context-files", "--thinking", "off",
+    "--system-prompt", opts.systemPrompt, "-p", prompt,
+  ];
+}
+
+/** Human-readable equivalent of buildOneShotArgs. */
+export function buildOneShotCommand(opts: {
+  cliPath?: string;
+  systemPrompt: string;
+  prompt: string;
+}): string {
+  const args = buildOneShotArgs(opts);
+  const rest = args.slice(1).map((arg, index) =>
+    index === args.length - 2 || index === args.length - 4 ? quoteShellArg(arg) : arg,
+  );
+  return [args[0], ...rest].join(" ");
 }
 
 function defaultCliExec(cliPath: string, args: readonly string[]): string {

@@ -315,6 +315,26 @@ export async function createDraftCard(
   return targetPath;
 }
 
+/** Creates a quick-capture task card in the inbox directory without AI involvement. */
+export async function createQuickCapture(
+  vault: VaultLike,
+  title: string,
+  settings: DraftSettings = {},
+): Promise<string> {
+  const trimmed = typeof title === "string" ? title.trim() : "";
+  if (!trimmed) {
+    throw new Error("任务标题不能为空");
+  }
+  const dir = normalizePath(settings.draftInboxDir ?? DEFAULT_INBOX).replace(/\/+$/, "");
+  const draft: TaskDraft = {
+    title: trimmed,
+    targetDir: `${dir}/`,
+    fields: { status: "todo", priority: "P2", tags: ["inbox"] },
+    basis: [],
+  };
+  return createDraftCard(vault, draft, settings);
+}
+
 export async function adoptDraft(
   vault: VaultLike,
   draft: TaskDraft,

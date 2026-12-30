@@ -72,7 +72,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "task-20261229-001",
       title: "完成 Obsidian 工作台插件原型",
-      path: "01_任务/20261229-001-工作台插件原型.md",
+      path: "02_任务/20261229-001-工作台插件原型.md",
       type: "task",
       frontmatter: { status: "doing", project: "ontoops", priority: "P1", progress: 60, due: "2026-12-31", blocked_by: "", block_reason: "", dod: "可在测试 vault 中打开自定义视图并写入 frontmatter", created: "2026-12-29", updated: "2026-12-29", completed: "" },
       tags: ["工具", "插件"],
@@ -82,7 +82,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "task-20261229-002",
       title: "定义 frontmatter 字段规范",
-      path: "01_任务/20261229-002-frontmatter字段规范.md",
+      path: "02_任务/20261229-002-frontmatter字段规范.md",
       type: "task",
       frontmatter: { status: "done", project: "ontoops", priority: "P0", progress: 100, due: "2026-12-28", blocked_by: "", block_reason: "", dod: "通用字段与分类字段形成封闭枚举", created: "2026-12-28", updated: "2026-12-29", completed: "2026-12-29" },
       tags: ["规范"],
@@ -91,7 +91,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "task-20261229-003",
       title: "设计 Bases 视图与筛选规则",
-      path: "01_任务/20261229-003-Bases视图规则.md",
+      path: "02_任务/20261229-003-Bases视图规则.md",
       type: "task",
       frontmatter: { status: "blocked", project: "ontoops", priority: "P0", progress: 30, due: "2026-12-30", blocked_by: "task-20261229-004", block_reason: "需先确认数据库容器形态，视图筛选条件依赖字段归属", dod: "任务库、知识条目库、选题库三个 .base 文件可用", created: "2026-12-29", updated: "2026-12-29", completed: "" },
       tags: ["Bases", "数据库"],
@@ -101,7 +101,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "task-20261229-004",
       title: "确认数据库容器形态",
-      path: "01_任务/20261229-004-确认数据库容器形态.md",
+      path: "02_任务/20261229-004-确认数据库容器形态.md",
       type: "task",
       frontmatter: { status: "doing", project: "ontoops", priority: "P0", progress: 85, due: "2026-12-30", blocked_by: "", block_reason: "", dod: "明确采用原生 Bases 还是外部 SQLite 桥接", created: "2026-12-29", updated: "2026-12-29", completed: "" },
       tags: ["架构"],
@@ -111,7 +111,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "task-20261226-003",
       title: "校验卡片视图行内编辑限制",
-      path: "01_任务/20261226-003-校验卡片视图.md",
+      path: "02_任务/20261226-003-校验卡片视图.md",
       type: "task",
       frontmatter: { status: "doing", project: "ontoops", priority: "P2", progress: 40, due: "2026-12-28", blocked_by: "", block_reason: "", created: "2026-12-26", updated: "2026-12-29" },
       tags: ["Bases"],
@@ -120,7 +120,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "task-20261229-005",
       title: "整理第四章 GraphRAG 对比材料",
-      path: "01_任务/20261229-005-GraphRAG对比材料.md",
+      path: "02_任务/20261229-005-GraphRAG对比材料.md",
       type: "task",
       frontmatter: { status: "doing", project: "专著第四章", priority: "P1", progress: 55, due: "2027-01-10", created: "2026-12-29", updated: "2026-12-29" },
       tags: ["GraphRAG", "专著"],
@@ -129,7 +129,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "task-20261229-006",
       title: "撰写「本体推理机规则分层」初稿",
-      path: "01_任务/20261229-006-规则分层初稿.md",
+      path: "02_任务/20261229-006-规则分层初稿.md",
       type: "task",
       frontmatter: { status: "todo", project: "本体与AI", priority: "P2", progress: 0, due: "2027-01-15", created: "2026-12-29", updated: "2026-12-29" },
       tags: ["公众号", "推理"],
@@ -138,16 +138,16 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "task-20261229-008",
       title: "补齐周复盘模板",
-      path: "01_任务/20261229-008-周复盘模板.md",
+      path: "02_任务/20261229-008-周复盘模板.md",
       type: "task",
       frontmatter: { status: "blocked", project: "ontoops", priority: "P2", progress: 10, due: "2026-12-31", blocked_by: "task-20261229-003", block_reason: "需先确定周统计依赖的视图口径", created: "2026-12-29", updated: "2026-12-29" },
       tags: ["复盘"],
-      body: "### 说明\n周复盘叙述文档存放于 00_复盘/，统计数字由 Bases 汇总提供。",
+      body: "### 说明\n周复盘叙述文档存放于 07_复盘/，统计数字由 Bases 汇总提供。",
     }),
     makeEntry({
       id: "task-20261224-007",
       title: "梳理 ontoOps 脱敏规则",
-      path: "01_任务/20261224-007-ontoOps脱敏规则.md",
+      path: "02_任务/20261224-007-ontoOps脱敏规则.md",
       type: "task",
       frontmatter: { status: "done", project: "ontoops", priority: "P1", progress: 100, due: "2026-12-26", completed: "2026-12-27", created: "2026-12-24", updated: "2026-12-27" },
       tags: ["ontoOps"],
@@ -156,7 +156,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "note-20261220-001",
       title: "GraphRAG schema 驱动方式对比",
-      path: "02_知识条目/20261220-001-GraphRAG schema 驱动对比.md",
+      path: "03_知识条目/20261220-001-GraphRAG schema 驱动对比.md",
       type: "knowledge",
       status: "structured",
       frontmatter: { status: "structured", domain: "GraphRAG", source: "[[20261229-005-GraphRAG对比材料]]", created: "2026-12-20", updated: "2026-12-29" },
@@ -166,7 +166,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "note-20261225-002",
       title: "Ontology 推理机与规则分层实践",
-      path: "02_知识条目/20261225-002-推理机与规则分层.md",
+      path: "03_知识条目/20261225-002-推理机与规则分层.md",
       type: "knowledge",
       status: "reading",
       frontmatter: { status: "reading", domain: "本体工程", created: "2026-12-25", updated: "2026-12-28" },
@@ -176,7 +176,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "note-20261229-003",
       title: "Obsidian Bases 语法与能力边界",
-      path: "02_知识条目/20261229-003-Bases能力边界.md",
+      path: "03_知识条目/20261229-003-Bases能力边界.md",
       type: "knowledge",
       status: "done",
       frontmatter: { status: "done", domain: "工程实践", source: "官方文档", created: "2026-12-29", updated: "2026-12-29" },
@@ -186,7 +186,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "note-20261229-004",
       title: "数据库容器形态调研纪要（待裁定）",
-      path: "02_知识条目/20261229-004-数据库容器形态调研.md",
+      path: "03_知识条目/20261229-004-数据库容器形态调研.md",
       type: "knowledge",
       status: "inbox",
       frontmatter: { status: "inbox", domain: "工程实践", source: "", created: "2026-12-29", updated: "2026-12-29" },
@@ -196,7 +196,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "topic-20261229-001",
       title: "为什么我把工作台做回 Obsidian",
-      path: "03_选题/20261229-001-工作台做回Obsidian.md",
+      path: "04_选题/20261229-001-工作台做回Obsidian.md",
       type: "topic",
       status: "idea",
       frontmatter: { status: "idea", channel: "公众号", due: "2027-01-08", created: "2026-12-29", updated: "2026-12-29" },
@@ -206,7 +206,7 @@ function demoSnapshot(): KbSnapshot {
     makeEntry({
       id: "topic-20261229-002",
       title: "用本体推理机做可解释的规则分层",
-      path: "03_选题/20261229-002-用本体推理机做可解释规则分层.md",
+      path: "04_选题/20261229-002-用本体推理机做可解释规则分层.md",
       type: "topic",
       status: "writing",
       frontmatter: { status: "writing", channel: "公众号", due: "2027-01-15", created: "2026-12-29", updated: "2026-12-29" },
@@ -217,7 +217,7 @@ function demoSnapshot(): KbSnapshot {
       id: "prj-ontoops",
       ref: "prj:prj-ontoops",
       title: "ontoOps 工作台",
-      path: "00_项目/prj-ontoops.md",
+      path: "01_项目/prj-ontoops.md",
       type: "project",
       status: "进行中",
       frontmatter: { key: "ontoops", status: "进行中", progress: 72, due: "2026-12-31", milestone: "v1 可用：frontmatter 规范加任务看板", risk: "Bases 卡片视图不支持行内编辑，需统一走表格视图", decision: "采用原生 Bases，结构化字段存于 frontmatter" },
@@ -227,7 +227,7 @@ function demoSnapshot(): KbSnapshot {
       id: "prj-thesis",
       ref: "prj:prj-thesis",
       title: "专著第四章",
-      path: "00_项目/prj-thesis.md",
+      path: "01_项目/prj-thesis.md",
       type: "project",
       status: "进行中",
       frontmatter: { key: "专著第四章", status: "进行中", progress: 45, due: "2027-01-10", milestone: "GraphRAG schema 驱动方式对比表成形", risk: "原始文献口径不一致，需统一术语", decision: "按显式约束、隐式抽取、混合三类组织对比" },
@@ -237,17 +237,17 @@ function demoSnapshot(): KbSnapshot {
       id: "prj-wechat",
       ref: "prj:prj-wechat",
       title: "公众号 本体与AI",
-      path: "00_项目/prj-wechat.md",
+      path: "01_项目/prj-wechat.md",
       type: "project",
       status: "待启动",
-      frontmatter: { key: "本体与AI", status: "待启动", progress: 20, due: "2027-01-15", milestone: "规则分层初稿完成", risk: "选题与任务未建立稳定双链", decision: "选题先入 03_选题/，成稿关联叙述文档" },
+      frontmatter: { key: "本体与AI", status: "待启动", progress: 20, due: "2027-01-15", milestone: "规则分层初稿完成", risk: "选题与任务未建立稳定双链", decision: "选题先入 04_选题/，成稿关联叙述文档" },
       body: "### 里程碑\n规则分层初稿完成。",
     }),
     makeEntry({
       id: "doc-20261229-001",
       ref: "doc:doc-design",
       title: "方案-数据存储设计",
-      path: "04_方案文档/方案-数据存储设计.md",
+      path: "05_方案文档/方案-数据存储设计.md",
       type: "doc",
       status: "最新版",
       frontmatter: { status: "最新版", domain: "架构", related: ["task-20261229-003", "task-20261229-004"], created: "2026-12-29", updated: "2026-12-29" },
@@ -257,7 +257,7 @@ function demoSnapshot(): KbSnapshot {
       id: "doc-20261229-002",
       ref: "doc:doc-decision",
       title: "决策-采用原生 Bases",
-      path: "04_方案文档/决策-20261229-采用原生Bases.md",
+      path: "05_方案文档/决策-20261229-采用原生Bases.md",
       type: "doc",
       status: "可复用",
       frontmatter: { status: "可复用", domain: "架构", related: ["task-20261229-004"], created: "2026-12-29", updated: "2026-12-29" },
@@ -305,9 +305,9 @@ test("classifyIntent covers all six intents and boundary precedence", () => {
     ["帮我生成一条后续任务草稿", "task"],
     ["拆解这个任务的下一步", "task"],
     ["通过 CLI 执行本周阻塞项整理", "cli"],
-    ["用 codebuddy 跑一下下周规划", "cli"],
+    ["用 pi-agent 跑一下下周规划", "cli"],
     ["帮我删掉所有阻塞任务", "refused"],
-    ["清空 01_任务 目录", "refused"],
+    ["清空 02_任务 目录", "refused"],
     ["批量修改所有任务状态", "refused"],
     ["自动写入知识库", "refused"],
     ["帮我发邮件给团队", "refused"],
@@ -366,7 +366,7 @@ test("answer covers QA, search, summary and task capabilities with sources", () 
   const focus: KbRef = {
     ref: "task-20261229-002",
     title: "定义 frontmatter 字段规范",
-    path: "01_任务/20261229-002-frontmatter字段规范.md",
+    path: "02_任务/20261229-002-frontmatter字段规范.md",
   };
   const focused = answer(snapshot, "就这条记录做个要点总结", { focus });
   assert.equal(focused.level, "ok");
@@ -503,10 +503,10 @@ test("planTools builds agent and CLI chains following the tool contract", () => 
   const retrieval = planTools("检索 GraphRAG 相关资料", "agent", false);
   assert.deepEqual(retrieval.map((tool) => tool.name), ["kb.list_scope", "kb.search"]);
   assertContract(retrieval);
-  assert.ok(retrieval[0].args.includes("01_任务/"));
+  assert.ok(retrieval[0].args.includes("02_任务/"));
 
-  const scoped = planTools("检索 GraphRAG 相关资料", "agent", false, ["01_任务/"]);
-  assert.equal(scoped[0].args, "01_任务/");
+  const scoped = planTools("检索 GraphRAG 相关资料", "agent", false, ["02_任务/"]);
+  assert.equal(scoped[0].args, "02_任务/");
 
   const summary = planTools("总结《方案-数据存储设计》要点", "agent", false);
   assert.deepEqual(summary.map((tool) => tool.name), ["kb.list_scope", "kb.search", "kb.read"]);
@@ -524,32 +524,32 @@ test("planTools builds agent and CLI chains following the tool contract", () => 
 
   const cliFirst = planTools("整理本周阻塞项", "cli", false);
   assert.deepEqual(cliFirst.map((tool) => tool.name), ["kb.list_scope", "cli.run"]);
-  assert.equal(cliFirst[1].args, 'codebuddy -p --session-id <id> "整理本周阻塞项"');
+  assert.equal(cliFirst[1].args, 'pi -p --session-id <id> "整理本周阻塞项"');
   assertContract(cliFirst);
 
   const cliContinue = planTools("下周优先做什么？", "cli", true);
   assert.deepEqual(cliContinue.map((tool) => tool.name), ["kb.list_scope", "cli.run"]);
-  assert.equal(cliContinue[1].args, 'codebuddy -r <cliSessionId> -p "下周优先做什么？"');
+  assert.equal(cliContinue[1].args, 'pi --session <cliSessionId> -p "下周优先做什么？"');
   assertContract(cliContinue);
 
   const cliContinueById = planTools("下周优先做什么？", "cli", "cli-abc123", DEFAULT_SCOPE);
-  assert.equal(cliContinueById[1].args, 'codebuddy -r cli-abc123 -p "下周优先做什么？"');
+  assert.equal(cliContinueById[1].args, 'pi --session cli-abc123 -p "下周优先做什么？"');
   assertContract(cliContinueById);
 });
 
 test("parse errors are appended to every answer warning list", () => {
   const snapshot = demoSnapshot();
   snapshot.parseErrors = [
-    { path: "01_任务/20261229-099-损坏.md", reason: "YAML frontmatter syntax error" },
-    { path: "02_知识条目/编码异常.md", reason: "invalid encoding" },
+    { path: "02_任务/20261229-099-损坏.md", reason: "YAML frontmatter syntax error" },
+    { path: "03_知识条目/编码异常.md", reason: "invalid encoding" },
   ];
   for (const question of ["现在有哪些阻塞任务？", "这个月花了多少工时？", "帮我删掉所有阻塞任务"]) {
     const result = answer(snapshot, question);
     const last = result.warnings.at(-1);
     assert.ok(last, `missing parse error notice for: ${question}`);
     assert.match(last, /有 2 个文件未能解析，未纳入依据/);
-    assert.ok(last.includes("01_任务/20261229-099-损坏.md"));
-    assert.ok(last.includes("02_知识条目/编码异常.md"));
+    assert.ok(last.includes("02_任务/20261229-099-损坏.md"));
+    assert.ok(last.includes("03_知识条目/编码异常.md"));
     assertSourceInvariant(result);
   }
 });

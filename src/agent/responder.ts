@@ -567,7 +567,7 @@ function answerTask(
   return answer;
 }
 
-function ruleAnswer(snapshot: KbSnapshot, question: string, ctx?: AgentContext): Answer {
+export function ruleAnswer(snapshot: KbSnapshot, question: string, ctx?: AgentContext): Answer {
   const q = String(question ?? "").trim();
   const answer = makeAnswer(snapshot, q, ctx);
   const scope = visibleScope(ctx, snapshot);
