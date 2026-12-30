@@ -86,11 +86,26 @@ export type ToolName =
   | "kb.search"
   | "kb.read"
   | "kb.aggregate"
+  | "kb.create"
+  | "kb.update_fields"
+  | "kb.append"
+  | "kb.edit"
+  | "kb.move"
+  | "kb.delete"
   | "draft.create"
   | "model.answer"
   | "cli.run";
 
-export type ToolStatus = "queued" | "running" | "success" | "error" | "stopped";
+export type ToolStatus =
+  | "queued"
+  | "running"
+  | "awaiting_approval"
+  | "success"
+  | "error"
+  | "denied"
+  | "stopped";
+
+export type ToolPermissionMode = "read-only" | "ask" | "auto-edit";
 
 export interface ToolCall {
   id: string;
@@ -100,6 +115,16 @@ export interface ToolCall {
   duration: string;
   detail: string;
   error: string;
+  /** Canonical target path for audit, preview and click-to-open behavior. */
+  path?: string;
+  /** Destination path for move operations. */
+  targetPath?: string;
+  /** Human-readable operation label (创建/更新字段/追加/编辑/移动/删除). */
+  operation?: string;
+  /** Diff or content preview shown in approval cards. */
+  preview?: string;
+  /** Field changes for update_fields approval previews. */
+  fields?: Record<string, unknown>;
 }
 
 export type MessageStatus = "queued" | "streaming" | "done" | "stopped" | "error";
@@ -123,6 +148,10 @@ export interface ChatSession {
   time: string;
   cliSessionId: string;
   messages: ChatMessage[];
+  /** Optional pi RPC session id used to resume an Agent tool conversation. */
+  agentSessionId?: string;
+  /** Session-level tool permission mode; missing legacy sessions default to "ask". */
+  toolPermissionMode?: ToolPermissionMode;
 }
 
 export interface TaskDraft {
@@ -173,4 +202,6 @@ export interface WorkbenchSettings {
   enableCli: boolean;
   /** Generate chat answers with the real pi-agent model instead of the local rule engine. */
   enableModelAnswer: boolean;
+  /** Enable the pi RPC Agent tool loop with controlled KB read/write tools (default true). */
+  enableAgentTools: boolean;
 }

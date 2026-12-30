@@ -1,8 +1,11 @@
 import { answer as generateAnswer } from "../agent/responder";
 import type { ModelAnswerResult } from "../agent/modelResponder";
-import type { AgentContext } from "../types";
+import type { AgentContext, ToolPermissionMode } from "../types";
 import { planTools } from "../agent/tools";
 import { draftConfirmToken } from "../kb/writer";
+import type { AgentRunRequest, AgentRunResult } from "../agent/agentRuntime";
+import type { RpcToolEndEvent, RpcToolStartEvent, RpcToolUpdateEvent } from "../agent/rpcRuntime";
+import type { ApprovalDecision, ToolApprovalRequest } from "../agent/kbTools";
 import type {
   Answer,
   ChatMessage,
@@ -15,6 +18,7 @@ import type {
   KbSnapshot,
   TaskDraft,
   ToolCall,
+  ToolName,
   ToolStatus,
   WorkbenchSettings,
 } from "../types";
@@ -36,6 +40,10 @@ export interface ChatPaneCallbacks {
   adoptDraft(draft: TaskDraft, token: string): Promise<string>;
   onChange(): void;
   openRef(ref: string): void;
+  /** Optional: real pi RPC tool loop (omitted by legacy tests/rule-only mode). */
+  runAgentTools?(request: AgentRunRequest): Promise<AgentRunResult>;
+  releaseAgentSession?(chatSessionId: string): void;
+  approvalTimeoutMs?: number;
 }
 
 const TOOL_ICON: Record<string, string> = {
@@ -43,10 +51,35 @@ const TOOL_ICON: Record<string, string> = {
   "kb.search": "F",
   "kb.read": "R",
   "kb.aggregate": "A",
+  "kb.create": "+",
+  "kb.update_fields": "U",
+  "kb.append": "P",
+  "kb.edit": "E",
+  "kb.move": "→",
+  "kb.delete": "×",
   "cli.run": "$",
   "draft.create": "D",
   "model.answer": "M",
 };
+
+const PERMISSION_LABELS: Record<ToolPermissionMode, string> = {
+  "read-only": "只读",
+  ask: "询问",
+  "auto-edit": "自动编辑",
+};
+
+const PERMISSION_CYCLE: readonly ToolPermissionMode[] = ["ask", "auto-edit", "read-only"];
+
+const DEFAULT_APPROVAL_TIMEOUT_MS = 5 * 60 * 1000;
+
+export function sessionPermissionMode(session: ChatSession | undefined): ToolPermissionMode {
+  const mode = session?.toolPermissionMode;
+  return mode === "read-only" || mode === "auto-edit" || mode === "ask" ? mode : "ask";
+}
+
+function permissionLabel(mode: ToolPermissionMode): string {
+  return PERMISSION_LABELS[mode] ?? mode;
+}
 
 function clock(): string {
   const d = new Date();
@@ -85,6 +118,29 @@ function answerToText(a: Answer): string {
   return out.join("\n").trim();
 }
 
+function rpcAnswer(sources: KbRef[], toolCount: number, changedCount: number): Answer {
+  const hasSources = sources.length > 0;
+  return {
+    title: "",
+    level: hasSources ? "ok" : "general",
+    flag: hasSources
+      ? "已由真实模型依据知识库回答"
+      : toolCount > 0
+        ? (changedCount > 0 ? "Agent 工具执行完成（已修改知识库）" : "Agent 工具执行完成（未引用知识库）")
+        : "通用回答（未引用知识库）",
+    paragraphs: [],
+    bullets: [],
+    warnings: [],
+    sources,
+    intent: "qa",
+  };
+}
+
+function formatDurationMs(ms: number): string {
+  const value = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  return `${(value / 1000).toFixed(1)}s`;
+}
+
 export function draftTitleFromAnswer(prompt: string, answer?: Answer | null): string {
   const explicit = (answer?.bullets ?? [])
     .map((line) => line.trim())
@@ -113,6 +169,14 @@ export class ChatPane {
   private cwd = "";
   private modalConfirm: (() => void) | null = null;
   private modalTrigger: HTMLElement | null = null;
+  private pendingFallbackReason = "";
+  private pendingApproval: {
+    toolId: string;
+    request: ToolApprovalRequest;
+    resolve: (decision: ApprovalDecision) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+  private approvalQueue: Array<{ request: ToolApprovalRequest; resolve: (decision: ApprovalDecision) => void }> = [];
 
   constructor(
     private readonly el: HTMLElement,
@@ -130,10 +194,11 @@ export class ChatPane {
       '<button type="button" class="wb-tool-btn" data-act="at" aria-haspopup="dialog" aria-expanded="false">@ 引用</button>',
       '<button type="button" class="wb-tool-btn" data-act="slash" aria-haspopup="dialog" aria-expanded="false">/ 命令</button>',
       '<button type="button" class="wb-mode-btn" data-act="mode" aria-pressed="false" title="切换 Agent / CLI 执行模式">Agent 模式</button>',
+      '<button type="button" class="wb-mode-btn wb-permission-btn" data-act="permission" aria-haspopup="menu" aria-expanded="false" title="切换工具权限模式（只读/询问/自动编辑）">权限：询问</button>',
       '</div><div><span class="wb-char-hint hidden" data-role="hint"></span>',
       '<button type="button" class="wb-send-btn" data-act="send" disabled>发送</button>',
       '<button type="button" class="wb-stop-btn hidden" data-act="stop">停止</button></div></div></div>',
-      '<div class="wb-composer-hint">知识库只读 · 依据来源可点击溯源 · 工具与 CLI 状态实时可见</div></div>',
+      '<div class="wb-composer-hint">知识库受控读写 · 依据来源可点击溯源 · 写入前按权限确认</div></div>',
       '<div data-role="popover"></div>',
       '<div class="wb-sr-only" data-role="live" role="status" aria-live="polite"></div>',
       '<div class="wb-modal-mask hidden" data-role="chat-modal-mask">',
@@ -177,6 +242,19 @@ export class ChatPane {
         this.renderControls();
         return;
       }
+      if (act === "permission") {
+        this.cyclePermission();
+        return;
+      }
+      const approvalTool = target.closest<HTMLElement>("[data-approval-allow],[data-approval-deny]");
+      if (approvalTool) {
+        const allow = approvalTool.hasAttribute?.("data-approval-allow") || Boolean(approvalTool.dataset?.approvalAllow);
+        const toolId = approvalTool.dataset?.approvalAllow || approvalTool.dataset?.approvalDeny || "";
+        const attr = approvalTool.getAttribute?.("data-approval-allow") || approvalTool.getAttribute?.("data-approval-deny") || "";
+        return this.resolveToolApproval(toolId || attr, allow ? "allow" : "deny");
+      }
+      const openPath = target.closest<HTMLElement>("[data-open-path]")?.dataset.openPath;
+      if (openPath) return this.cb.openRef(openPath);
       if (act === "at") return this.openAtPopover();
       if (act === "slash") return this.openSlashPopover();
       if (act === "close-popover") {
@@ -230,6 +308,17 @@ export class ChatPane {
 
     this.el.addEventListener("keydown", (ev) => {
       const event = ev as KeyboardEvent;
+      if (this.pendingApproval) {
+        if (event.key === "Escape") {
+          event.preventDefault?.();
+          this.resolveToolApproval(this.pendingApproval.toolId, "cancel");
+          return;
+        }
+        if (event.key === "Tab") {
+          this.trapApprovalFocus(event);
+          return;
+        }
+      }
       if (this.isModalOpen()) {
         if (event.key === "Escape") {
           event.preventDefault?.();
@@ -336,6 +425,136 @@ export class ChatPane {
     }
   }
 
+  private trapApprovalFocus(event: KeyboardEvent): void {
+    const pending = this.pendingApproval;
+    if (!pending) return;
+    const card = this.el.querySelector<HTMLElement>(`[data-approval-card="${pending.toolId}"]`);
+    if (!card) return;
+    const buttons = Array.from(card.querySelectorAll<HTMLElement>("button:not([disabled])"));
+    if (!buttons.length) return;
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const outside = !card.contains(active as Node);
+    if (event.shiftKey) {
+      if (active === first || outside) {
+        event.preventDefault?.();
+        last.focus?.();
+      }
+    } else if (active === last || outside) {
+      event.preventDefault?.();
+      first.focus?.();
+    }
+  }
+
+  private cyclePermission(): void {
+    const session = this.cb.getSession();
+    if (!session || this.running) return;
+    const current = sessionPermissionMode(session);
+    const index = PERMISSION_CYCLE.indexOf(current);
+    const next = PERMISSION_CYCLE[(index + 1) % PERMISSION_CYCLE.length];
+    session.toolPermissionMode = next;
+    this.cb.onChange();
+    this.renderControls();
+    const live = this.el.querySelector<HTMLElement>('[data-role="live"]');
+    if (live) live.textContent = `工具权限已切换为${permissionLabel(next)}`;
+  }
+
+  private updateToolCall(toolId: string, patch: Partial<ToolCall>): ToolCall | null {
+    const session = this.cb.getSession();
+    if (!session) return null;
+    for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+      const msg = session.messages[i];
+      if (msg.role !== "agent") continue;
+      const tool = (msg.tools ?? []).find((item) => item.id === toolId);
+      if (tool) {
+        Object.assign(tool, patch);
+        return tool;
+      }
+    }
+    return null;
+  }
+
+  private enqueueApproval(request: ToolApprovalRequest): Promise<ApprovalDecision> {
+    return new Promise<ApprovalDecision>((resolve) => {
+      this.approvalQueue.push({ request, resolve });
+      this.pumpApprovalQueue();
+    });
+  }
+
+  private pumpApprovalQueue(): void {
+    if (this.pendingApproval || this.approvalQueue.length === 0) return;
+    const next = this.approvalQueue.shift()!;
+    const tool = this.updateToolCall(next.request.toolCallId, {
+      status: "awaiting_approval",
+      operation: next.request.operation,
+      path: next.request.path,
+      targetPath: next.request.targetPath,
+      preview: next.request.preview,
+      fields: next.request.fields,
+      error: "",
+    });
+    if (!tool) {
+      // Tool event may not have arrived yet; still schedule so the bridge never hangs.
+    }
+    const timeoutMs = this.cb.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
+    const timer = setTimeout(() => {
+      if (!this.pendingApproval || this.pendingApproval.toolId !== next.request.toolCallId) return;
+      this.resolveToolApproval(next.request.toolCallId, "timeout");
+    }, timeoutMs);
+    this.pendingApproval = {
+      toolId: next.request.toolCallId,
+      request: next.request,
+      resolve: next.resolve,
+      timer,
+    };
+    this.cb.onChange();
+    this.render();
+    const live = this.el.querySelector<HTMLElement>('[data-role="live"]');
+    if (live) live.textContent = `等待确认写入：${next.request.name} ${next.request.path ?? ""}`;
+    const allow = this.el.querySelector<HTMLElement>(`[data-approval-allow="${next.request.toolCallId}"]`);
+    allow?.focus?.();
+  }
+
+  /** Resolves the active inline approval card (also called by delegated click/Esc handlers). */
+  resolveToolApproval(toolId: string, decision: "allow" | "deny" | "cancel" | "timeout"): void {
+    const pending = this.pendingApproval;
+    if (!pending) return;
+    if (toolId && pending.toolId !== toolId) return;
+    clearTimeout(pending.timer);
+    this.pendingApproval = null;
+    const mapped: ApprovalDecision =
+      decision === "allow" ? "allow" : decision === "timeout" ? "timeout" : decision === "cancel" ? "cancelled" : "deny";
+    if (mapped === "allow") {
+      this.updateToolCall(pending.toolId, { status: "running", error: "" });
+    } else {
+      const reason =
+        mapped === "timeout"
+          ? "等待用户确认超时，已视为拒绝，未修改任何文件。"
+          : mapped === "cancelled"
+            ? "确认已取消，未修改任何文件。"
+            : "用户拒绝执行，未修改任何文件。";
+      this.updateToolCall(pending.toolId, { status: "denied", error: reason });
+    }
+    pending.resolve(mapped);
+    this.cb.onChange();
+    this.render();
+    this.pumpApprovalQueue();
+  }
+
+  private cancelPendingApprovals(): void {
+    if (this.pendingApproval) {
+      const pending = this.pendingApproval;
+      clearTimeout(pending.timer);
+      this.pendingApproval = null;
+      pending.resolve("cancelled");
+    }
+    for (const item of this.approvalQueue) {
+      item.resolve("cancelled");
+    }
+    this.approvalQueue = [];
+  }
+
   private get promptEl(): HTMLTextAreaElement {
     return this.el.querySelector<HTMLTextAreaElement>('[data-role="prompt"]')!;
   }
@@ -351,6 +570,7 @@ export class ChatPane {
     const send = this.el.querySelector<HTMLButtonElement>('[data-act="send"]')!;
     const stop = this.el.querySelector<HTMLButtonElement>('[data-act="stop"]')!;
     const modeBtn = this.el.querySelector<HTMLButtonElement>('[data-act="mode"]')!;
+    const permissionBtn = this.el.querySelector<HTMLButtonElement>('[data-act="permission"]');
     const hint = this.el.querySelector<HTMLElement>('[data-role="hint"]')!;
     hint.textContent = len ? `${len} 字` : "";
     hint.classList.toggle("hidden", !len);
@@ -360,6 +580,15 @@ export class ChatPane {
     modeBtn.textContent = this.mode === "cli" ? "CLI 任务" : "Agent 模式";
     modeBtn.classList.toggle("cli", this.mode === "cli");
     modeBtn.setAttribute("aria-pressed", this.mode === "cli" ? "true" : "false");
+    const permission = sessionPermissionMode(this.cb.getSession());
+    if (permissionBtn) {
+      permissionBtn.textContent = `权限：${permissionLabel(permission)}`;
+      permissionBtn.title = `工具权限：${permissionLabel(permission)}（点击切换）`;
+      permissionBtn.setAttribute("aria-label", `工具权限：${permissionLabel(permission)}`);
+      permissionBtn.classList.toggle("read-only", permission === "read-only");
+      permissionBtn.classList.toggle("auto-edit", permission === "auto-edit");
+      permissionBtn.disabled = this.running;
+    }
     ta.placeholder = this.running ? "正在生成回复，可点击「停止」中止…" : "输入任务，回车发送；Shift+Enter 换行";
   }
 
@@ -413,21 +642,64 @@ export class ChatPane {
     }
   }
 
+  private renderApprovalCard(t: ToolCall): string {
+    if (t.status !== "awaiting_approval") return "";
+    const fieldsHtml = t.fields && Object.keys(t.fields).length > 0
+      ? `<div class="wb-approval-fields"><span>字段变更</span><pre>${escapeHtml(Object.entries(t.fields).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join("\n"))}</pre></div>`
+      : "";
+    const targetHtml = t.path
+      ? `<div class="wb-approval-path"><span>目标路径</span><button type="button" class="wb-link" data-open-path="${escapeHtml(t.path)}">${escapeHtml(t.path)}</button>` +
+        (t.targetPath ? `<span class="wb-approval-arrow">→</span><button type="button" class="wb-link" data-open-path="${escapeHtml(t.targetPath)}">${escapeHtml(t.targetPath)}</button>` : "") +
+        "</div>"
+      : "";
+    return `<div class="wb-approval-card" data-approval-card="${escapeHtml(t.id)}" role="alertdialog" aria-modal="false" aria-label="工具写入确认：${escapeHtml(t.name)}">` +
+      `<div class="wb-approval-head"><strong>${escapeHtml(t.name)}</strong><span>${escapeHtml(t.operation || "写入")}</span></div>` +
+      targetHtml +
+      fieldsHtml +
+      (t.preview ? `<div class="wb-approval-preview"><span>变更预览</span><pre>${escapeHtml(t.preview)}</pre></div>` : "") +
+      '<div class="wb-approval-actions">' +
+      `<button type="button" class="wb-btn" data-approval-deny="${escapeHtml(t.id)}" aria-label="拒绝执行 ${escapeHtml(t.name)}">拒绝</button>` +
+      `<button type="button" class="wb-btn primary" data-approval-allow="${escapeHtml(t.id)}" aria-label="允许执行 ${escapeHtml(t.name)}">允许</button>` +
+      "</div></div>";
+  }
+
   private renderTools(tools: ToolCall[]): string {
     if (!tools.length) return "";
+    const label: Record<ToolStatus, string> = {
+      queued: "等待中",
+      running: "执行中…",
+      awaiting_approval: "等待确认",
+      success: "已完成",
+      error: "执行失败",
+      denied: "已拒绝",
+      stopped: "已停止",
+    };
+    const icons: Record<ToolStatus, string> = {
+      queued: "•",
+      running: "•",
+      awaiting_approval: "?",
+      success: "✓",
+      error: "!",
+      denied: "×",
+      stopped: "—",
+    };
     return '<div class="wb-tool-list">' + tools.map((t) => {
-      const icon = t.status === "success" ? "✓" : t.status === "error" ? "!" : t.status === "stopped" ? "—" : (TOOL_ICON[t.name] ?? "•");
-      const label: Record<ToolStatus, string> = {
-        queued: "等待中", running: "执行中…", success: "已完成", error: "执行失败", stopped: "已停止",
-      };
-      return `<div class="wb-tool-item"><div class="wb-tool-row">` +
-        `<span class="wb-tool-icon ${t.status}">${icon}</span>` +
+      const icon = t.status === "running" || t.status === "queued" ? (TOOL_ICON[t.name] ?? "•") : icons[t.status] ?? "•";
+      const pathHtml = t.path
+        ? `<button type="button" class="wb-tool-path" data-open-path="${escapeHtml(t.path)}" title="打开笔记">${escapeHtml(t.path)}</button>` +
+          (t.targetPath ? `<span class="wb-tool-path-arrow">→</span><button type="button" class="wb-tool-path" data-open-path="${escapeHtml(t.targetPath)}" title="打开笔记">${escapeHtml(t.targetPath)}</button>` : "")
+        : "";
+      return `<div class="wb-tool-item" data-tool-id="${escapeHtml(t.id)}"><div class="wb-tool-row">` +
+        `<span class="wb-tool-icon ${t.status}">${escapeHtml(icon)}</span>` +
         `<span class="wb-tool-name">${escapeHtml(t.name)}</span>` +
-        `<span class="wb-tool-status ${t.status}">${label[t.status]}</span>` +
-        (t.duration && t.status !== "running" && t.status !== "queued" ? `<span class="wb-tool-time">${escapeHtml(t.duration)}</span>` : "") +
+        `<span class="wb-tool-status ${t.status}">${label[t.status] ?? t.status}</span>` +
+        (t.duration && t.status !== "running" && t.status !== "queued" && t.status !== "awaiting_approval" ? `<span class="wb-tool-time">${escapeHtml(t.duration)}</span>` : "") +
         "</div>" +
-        (t.detail && (t.status === "success" || t.status === "stopped") ? `<div class="wb-tool-detail">${escapeHtml(t.detail)}</div>` : "") +
+        (pathHtml ? `<div class="wb-tool-paths">${pathHtml}</div>` : "") +
+        `<details class="wb-tool-args"><summary>参数</summary><code>${escapeHtml(t.args || "{}")}</code></details>` +
+        (t.detail ? `<div class="wb-tool-detail">${escapeHtml(t.detail)}</div>` : "") +
         (t.error ? `<div class="wb-tool-error">${escapeHtml(t.error)}</div>` : "") +
+        this.renderApprovalCard(t) +
         "</div>";
     }).join("") + "</div>";
   }
@@ -580,19 +852,24 @@ export class ChatPane {
     if (!this.running) return;
     this.runToken++;
     this.clearTimers();
+    this.cancelPendingApprovals();
+    const s = this.cb.getSession();
     this.abort?.abort();
     this.abort = null;
     this.running = false;
-    const s = this.cb.getSession();
     if (s) {
       s.messages.forEach((m) => {
         if (m.role === "agent" && (m.status === "streaming" || m.status === "queued")) {
           m.status = "stopped";
           (m.tools ?? []).forEach((t) => {
-            if (t.status === "running" || t.status === "queued") t.status = "stopped";
+            if (t.status === "running" || t.status === "queued" || t.status === "awaiting_approval") {
+              t.status = "stopped";
+              if (t.status === "stopped" && !t.duration) t.duration = "—";
+            }
           });
         }
       });
+      this.cb.releaseAgentSession?.(s.id);
     }
     this.cb.onChange();
     this.render();
@@ -621,7 +898,12 @@ export class ChatPane {
     const ctx = { focus: opts?.focus ?? this.focus };
     const ans = mode === "cli" ? cliAnswer() : generateAnswer(snapshot, value, ctx);
     const useModel = mode === "agent" && this.cb.settings.enableCli && this.cb.settings.enableModelAnswer;
-    const tools = planTools(value, mode, s.cliSessionId, snapshot.scope, useModel);
+    const useAgentRuntime = mode === "agent" && this.shouldUseAgentRuntime();
+    const tools = useAgentRuntime ? [] : planTools(value, mode, s.cliSessionId, snapshot.scope, useModel);
+    if (mode === "agent" && !useAgentRuntime) {
+      this.pendingFallbackReason = this.agentFallbackReason();
+      s.toolPermissionMode = sessionPermissionMode(s);
+    }
     const msg: ChatMessage = {
       id: uid("a"), role: "agent", mode, status: "queued", time,
       tools, text: "", answer: ans, focus: ctx.focus, error: "",
@@ -630,6 +912,23 @@ export class ChatPane {
     this.focus = undefined;
     this.cb.onChange();
     void this.execute(msg, value, mode, history);
+  }
+
+  private shouldUseAgentRuntime(): boolean {
+    return (
+      typeof this.cb.runAgentTools === "function" &&
+      (this.cb.settings.enableAgentTools ?? true) &&
+      this.cb.settings.enableCli &&
+      this.cb.settings.enableModelAnswer
+    );
+  }
+
+  private agentFallbackReason(): string {
+    if ((this.cb.settings.enableAgentTools ?? true) === false) return "Agent 工具循环已在设置中关闭";
+    if (!this.cb.settings.enableCli) return "本机 CLI 已禁用";
+    if (!this.cb.settings.enableModelAnswer) return "真实模型回答已禁用";
+    if (typeof this.cb.runAgentTools !== "function") return "Agent 工具运行时不可用";
+    return "";
   }
 
   retry(messageId: string): void {
@@ -684,10 +983,19 @@ export class ChatPane {
   }
 
   private async execute(msg: ChatMessage, question: string, mode: "agent" | "cli", history: ChatTurn[] = []): Promise<void> {
+    if (mode === "agent" && this.shouldUseAgentRuntime()) {
+      return this.executeAgent(msg, question, mode, history);
+    }
+    return this.executeLegacy(msg, question, mode, history);
+  }
+
+  private async executeLegacy(msg: ChatMessage, question: string, mode: "agent" | "cli", history: ChatTurn[] = []): Promise<void> {
     const token = ++this.runToken;
     this.running = true;
     this.abort = new AbortController();
-    this.banner = null;
+    const fallbackReason = this.pendingFallbackReason;
+    this.pendingFallbackReason = "";
+    this.banner = fallbackReason ? { text: `已回退原有回答路径：${fallbackReason}` } : null;
     msg.status = "streaming";
     this.render();
     const snapshot = this.cb.getSnapshot();
@@ -793,6 +1101,9 @@ export class ChatPane {
         if (!(await this.wait(140, token))) return;
       }
 
+      if (fallbackReason && msg.answer && !msg.answer.warnings.some((w) => w.includes(fallbackReason))) {
+        msg.answer.warnings.push(`已回退原有回答路径：${fallbackReason}`);
+      }
       if (mode === "cli") {
         // CLI output was streamed/collected from the real subprocess above.
         if (!String(msg.text ?? "").trim()) msg.text = "CLI 未返回输出";
@@ -819,6 +1130,326 @@ export class ChatPane {
           tool.duration = elapsed(since);
         }
       }
+      msg.status = "error";
+      msg.error = err instanceof Error ? err.message : String(err);
+      this.banner = { text: `执行异常：${msg.error}`, retry: true };
+      this.running = false;
+      this.abort = null;
+      this.cb.onChange();
+      this.render();
+    }
+  }
+
+  private async executeAgent(
+    msg: ChatMessage,
+    question: string,
+    _mode: "agent" | "cli",
+    history: ChatTurn[] = [],
+  ): Promise<void> {
+    const token = ++this.runToken;
+    this.running = true;
+    this.abort = new AbortController();
+    const session = this.cb.getSession();
+    const snapshot = this.cb.getSnapshot();
+    const permissionMode = sessionPermissionMode(session);
+    this.banner = null;
+    msg.status = "streaming";
+    msg.tools = msg.tools ?? [];
+    msg.error = "";
+    const tools = msg.tools;
+    const toolById = new Map<string, ToolCall>();
+    const startedAt = new Map<string, number>();
+    const sourcePaths = new Set<string>();
+    const changed: Array<{ operation: string; path: string; targetPath?: string }> = [];
+    const writeNames: readonly ToolName[] = [
+      "kb.create",
+      "kb.update_fields",
+      "kb.append",
+      "kb.edit",
+      "kb.move",
+      "kb.delete",
+    ];
+    let lastRender = 0;
+    const scheduleRender = (force = false): void => {
+      const now = Date.now();
+      if (!force && now - lastRender < 60) return;
+      lastRender = now;
+      this.render();
+    };
+    const addSourcePath = (pathValue: unknown): void => {
+      if (typeof pathValue === "string" && pathValue.trim()) sourcePaths.add(pathValue.trim());
+    };
+    const argsPath = (args: unknown, keys: string[]): string => {
+      if (!args || typeof args !== "object") return "";
+      const record = args as Record<string, unknown>;
+      for (const key of keys) {
+        const value = record[key];
+        if (typeof value === "string" && value.trim()) return value.trim();
+      }
+      return "";
+    };
+    const ensureTool = (id: string, name: ToolName | string, argsText: string, argsObj?: unknown): ToolCall => {
+      const existing = toolById.get(id);
+      if (existing) return existing;
+      const tool: ToolCall = {
+        id,
+        name: name as ToolName,
+        args: argsText.length > 800 ? `${argsText.slice(0, 800)}…` : argsText,
+        status: "running",
+        duration: "",
+        detail: "",
+        error: "",
+      };
+      const path = argsPath(argsObj, ["path", "file"]);
+      const target = argsPath(argsObj, ["to", "newPath", "targetPath"]);
+      if (path) tool.path = path;
+      if (target) tool.targetPath = target;
+      if (tool.name === "kb.create") {
+        const dir = argsPath(argsObj, ["dir", "directory"]);
+        if (dir) tool.path = dir;
+      }
+      if (this.pendingApproval && this.pendingApproval.toolId === id) {
+        const req = this.pendingApproval.request;
+        tool.status = "awaiting_approval";
+        tool.operation = req.operation;
+        if (req.path) tool.path = req.path;
+        if (req.targetPath) tool.targetPath = req.targetPath;
+        if (req.fields) tool.fields = req.fields;
+        if (req.preview) tool.preview = req.preview;
+      }
+      tools.push(tool);
+      toolById.set(id, tool);
+      return tool;
+    };
+
+    try {
+      const request: AgentRunRequest = {
+        chatSessionId: session?.id ?? "session",
+        question,
+        history,
+        focus: msg.focus,
+        scope: snapshot.scope,
+        entryCount: snapshot.entries.length,
+        permissionMode,
+        agentSessionId: session?.agentSessionId,
+        signal: this.abort.signal,
+        requestApproval: (req) => this.enqueueApproval(req),
+        approvalTimeoutMs: this.cb.approvalTimeoutMs,
+        onAgentSessionId: (id) => {
+          if (session && id && session.agentSessionId !== id) {
+            session.agentSessionId = id;
+            this.cb.onChange();
+          }
+        },
+        onTextDelta: (_delta, fullText) => {
+          if (token !== this.runToken) return;
+          msg.text = fullText;
+          scheduleRender();
+        },
+        onToolStart: (event: RpcToolStartEvent) => {
+          if (token !== this.runToken) return;
+          const tool = ensureTool(event.id, event.name, event.argsText || "{}", event.args);
+          tool.status = this.pendingApproval?.toolId === event.id ? "awaiting_approval" : "running";
+          startedAt.set(event.id, Date.now());
+          const pathValue = argsPath(event.args, ["path", "file"]);
+          const targetValue = argsPath(event.args, ["to", "newPath", "targetPath"]);
+          if (pathValue) {
+            tool.path = pathValue;
+            addSourcePath(pathValue);
+          }
+          if (targetValue) tool.targetPath = targetValue;
+          if (tool.name === "kb.create") {
+            const dir = argsPath(event.args, ["dir", "directory"]);
+            if (dir) tool.path = dir;
+          }
+          this.cb.onChange();
+          scheduleRender(true);
+        },
+        onToolUpdate: (event: RpcToolUpdateEvent) => {
+          if (token !== this.runToken) return;
+          const tool = toolById.get(event.id);
+          if (tool && event.text) {
+            tool.detail = event.text.length > 600 ? `${event.text.slice(0, 600)}…` : event.text;
+            scheduleRender();
+          }
+        },
+        onToolEnd: (event: RpcToolEndEvent) => {
+          if (token !== this.runToken) return;
+          const tool = ensureTool(event.id, event.name, event.argsText || "{}", event.args);
+          const details = event.details ?? {};
+          const rawStatus = typeof details.status === "string" ? details.status : "";
+          const valid: readonly ToolStatus[] = ["success", "error", "denied", "stopped", "awaiting_approval"];
+          let status: ToolStatus = valid.includes(rawStatus as ToolStatus)
+            ? (rawStatus as ToolStatus)
+            : event.isError
+              ? "error"
+              : "success";
+          if (event.isError && status === "success") status = "error";
+          const since = startedAt.get(event.id);
+          const durationMs = event.durationMs > 0
+            ? event.durationMs
+            : since
+              ? Date.now() - since
+              : 0;
+          tool.status = status;
+          tool.duration = formatDurationMs(durationMs);
+          const text = String(event.text ?? "").trim();
+          if (text) tool.detail = text.length > 800 ? `${text.slice(0, 800)}…` : text;
+          if (event.isError) tool.error = text || "执行失败";
+          else tool.error = "";
+          if (typeof details.path === "string" && details.path.trim()) {
+            tool.path = details.path.trim();
+            addSourcePath(tool.path);
+          }
+          if (typeof details.targetPath === "string" && details.targetPath.trim()) {
+            tool.targetPath = details.targetPath.trim();
+            addSourcePath(tool.targetPath);
+          }
+          if (typeof details.operation === "string" && details.operation.trim()) {
+            tool.operation = details.operation.trim();
+          }
+          if (typeof details.preview === "string" && details.preview.trim()) {
+            tool.preview = details.preview;
+          }
+          if (Array.isArray(details.paths)) {
+            for (const pathValue of details.paths) addSourcePath(pathValue);
+          }
+          if (status === "success" && writeNames.includes(tool.name)) {
+            const changedPath = tool.path || (typeof details.path === "string" ? details.path : "");
+            if (changedPath) {
+              changed.push({
+                operation: tool.operation || tool.name,
+                path: changedPath,
+                targetPath: tool.targetPath,
+              });
+            }
+            // Refresh snapshot-backed sources after writes.
+            addSourcePath(changedPath);
+            if (tool.targetPath) addSourcePath(tool.targetPath);
+          }
+          startedAt.delete(event.id);
+          this.cb.onChange();
+          scheduleRender(true);
+        },
+      };
+      let result: AgentRunResult;
+      try {
+        result = await this.cb.runAgentTools!(request);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        result = {
+          ok: false,
+          text: "",
+          finalText: "",
+          aborted: this.abort.signal.aborted,
+          error: message,
+          startupFailed: tools.length === 0,
+          toolSteps: tools.length,
+          agentSessionId: session?.agentSessionId,
+          hadToolCalls: tools.length > 0,
+        };
+      }
+      if (token !== this.runToken) return;
+      if (session && result.agentSessionId && session.agentSessionId !== result.agentSessionId) {
+        session.agentSessionId = result.agentSessionId;
+        this.cb.onChange();
+      }
+
+      if (result.startupFailed && !result.hadToolCalls) {
+        const reason = result.error || "Agent RPC 启动或握手失败";
+        this.cancelPendingApprovals();
+        this.pendingFallbackReason = `Agent 工具运行时不可用（${reason}）`;
+        this.running = false;
+        this.abort = null;
+        const latest = this.cb.getSnapshot();
+        msg.tools = planTools(
+          question,
+          "agent",
+          session?.cliSessionId,
+          latest.scope,
+          this.cb.settings.enableCli && this.cb.settings.enableModelAnswer,
+        );
+        msg.text = "";
+        msg.error = "";
+        msg.status = "queued";
+        msg.answer = generateAnswer(latest, question, { focus: msg.focus });
+        await this.executeLegacy(msg, question, "agent", history);
+        return;
+      }
+
+      if (result.aborted || this.abort.signal.aborted) {
+        for (const tool of tools) {
+          if (tool.status === "running" || tool.status === "queued" || tool.status === "awaiting_approval") {
+            tool.status = "stopped";
+            if (!tool.duration) tool.duration = "—";
+          }
+        }
+        this.cancelPendingApprovals();
+        msg.status = "stopped";
+        msg.text = result.text || msg.text;
+        this.running = false;
+        this.abort = null;
+        this.cb.onChange();
+        this.render();
+        return;
+      }
+
+      if (!result.ok) {
+        for (const tool of tools) {
+          if (tool.status === "running" || tool.status === "queued" || tool.status === "awaiting_approval") {
+            tool.status = "error";
+            if (!tool.error) tool.error = result.error || "Agent 运行中断";
+          }
+        }
+        this.cancelPendingApprovals();
+        msg.status = "error";
+        msg.error = result.error || "Agent 运行失败";
+        this.banner = { text: `执行异常：${msg.error}`, retry: true };
+        this.running = false;
+        this.abort = null;
+        this.cb.onChange();
+        this.render();
+        return;
+      }
+
+      let finalText = (result.text || result.finalText || msg.text || "").trim();
+      if (!finalText) finalText = "Agent 已完成，但未返回文本内容。";
+      const changedLines = changed.map((item) =>
+        `- ${item.operation}：${item.path}${item.targetPath ? ` → ${item.targetPath}` : ""}`,
+      );
+      if (changedLines.length > 0 && !changed.every((item) => finalText.includes(item.path))) {
+        finalText += `\n\n变更文件：\n${changedLines.join("\n")}`;
+      }
+      const deniedCount = tools.filter((tool) => tool.status === "denied").length;
+      const errorCount = tools.filter((tool) => tool.status === "error").length;
+      if (deniedCount > 0) {
+        finalText += `\n\n! 有 ${deniedCount} 次工具调用被拒绝或取消，相关文件未修改。`;
+      }
+      if (errorCount > 0) {
+        finalText += `\n\n! 有 ${errorCount} 次工具调用失败，相关文件未修改或已回滚。`;
+      }
+      const latestSnapshot = this.cb.getSnapshot();
+      const sources: KbRef[] = [];
+      const seenSources = new Set<string>();
+      for (const pathValue of sourcePaths) {
+        const entry = latestSnapshot.byPath[pathValue] ?? Object.values(latestSnapshot.byPath).find((item) => item.path === pathValue);
+        if (entry && !seenSources.has(entry.ref)) {
+          seenSources.add(entry.ref);
+          sources.push({ ref: entry.ref, title: entry.title, path: entry.path });
+        }
+      }
+      msg.text = finalText;
+      msg.answer = rpcAnswer(sources, tools.length, changed.length);
+      msg.status = "done";
+      msg.error = "";
+      this.running = false;
+      this.abort = null;
+      this.cancelPendingApprovals();
+      this.cb.onChange();
+      this.render();
+    } catch (err) {
+      if (token !== this.runToken) return;
+      this.cancelPendingApprovals();
       msg.status = "error";
       msg.error = err instanceof Error ? err.message : String(err);
       this.banner = { text: `执行异常：${msg.error}`, retry: true };

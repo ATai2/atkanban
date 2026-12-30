@@ -49,7 +49,7 @@ export class SessionSidebar {
       '<input class="wb-sess-search" data-act="search" placeholder="筛选历史会话" aria-label="筛选历史会话">',
       '<div class="wb-sess-label"><span>历史会话</span><button type="button" class="wb-link-btn" data-act="clear-all" title="清空全部会话">清空全部</button></div>',
       '<div class="wb-sess-list" data-role="list"></div>',
-      '<div class="wb-side-foot"><span>知识库只读 · 来源可溯源</span><button type="button" class="wb-link-btn" data-act="clear-current">清空当前</button></div>',
+      '<div class="wb-side-foot"><span>受控读写 · 来源可溯源</span><button type="button" class="wb-link-btn" data-act="clear-current">清空当前</button></div>',
       '<div class="wb-modal-mask hidden" data-role="sb-modal-mask">',
       '<div class="wb-capture-dialog wb-confirm-dialog" data-role="sb-modal" role="dialog" aria-modal="true" aria-labelledby="wb-sb-modal-title">',
       '<h2 class="wb-capture-title" id="wb-sb-modal-title" data-role="sb-modal-title"></h2>',

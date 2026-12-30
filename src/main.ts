@@ -1,4 +1,6 @@
 import { Notice, Plugin, PluginSettingTab, Setting, type TAbstractFile, type TFile } from "obsidian";
+import { promises as fs, realpathSync } from "node:fs";
+import path from "node:path";
 import { buildSnapshot } from "./kb/scope";
 import { answer } from "./agent/responder";
 import { createDraftCard, createQuickCapture, draftConfirmToken, safeUpdateFields, type VaultLike } from "./kb/writer";
@@ -6,6 +8,9 @@ import { initKbDirectories as initKbDirectoriesInVault, summarizeInitResult, typ
 import { detectCli } from "./cli/command";
 import { answerWithModel as answerWithModelInCli, type ModelAnswerResult } from "./agent/modelResponder";
 import { runCliTask } from "./cli/runner";
+import { AgentRuntime, ensurePiExtensionFile, removePiExtensionFile, type AgentRunRequest, type AgentRunResult } from "./agent/agentRuntime";
+import { AgentToolExecutor } from "./agent/kbTools";
+import { TOOL_ALLOWED_DIRS } from "./kb/pathGuard";
 import type {
   AgentContext,
   ChatTurn,
@@ -25,6 +30,7 @@ const DEFAULT_SETTINGS: WorkbenchSettings = {
   wipLimit: 3,
   enableCli: true,
   enableModelAnswer: true,
+  enableAgentTools: true,
 };
 
 export default class ObsidianWorkbenchPlugin extends Plugin implements WorkbenchHost {
@@ -36,12 +42,18 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
     available: false, path: DEFAULT_SETTINGS.cliPath, version: "", reason: "尚未检测",
   };
   private view: WorkbenchView | null = null;
+  private adapterImpl: VaultLike | null = null;
+  private agentRuntime: AgentRuntime | null = null;
+  private agentToolExecutor: AgentToolExecutor | null = null;
+  private extensionFilePath = "";
+  private runtimeInitError = "";
 
   async onload(): Promise<void> {
     await this.loadSettings();
     this.cli = detectCli(this.settings.cliPath);
     await this.loadAllContent();
     this.rebuildSnapshot();
+    await this.initAgentRuntime();
 
     this.registerView(WORKBENCH_VIEW_TYPE, (leaf) => {
       this.view = new WorkbenchView(leaf, this);
@@ -64,7 +76,8 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
       callback: () => { this.rebuildSnapshot(); this.refreshView(); new Notice("知识库快照已刷新"); },
     });
 
-    const onChange = (file: TAbstractFile) => {
+    const onChange = (file: TAbstractFile, oldPath?: string) => {
+      if (oldPath) this.contentCache.delete(oldPath);
       if ("extension" in file && (file as { extension?: string }).extension !== "md") return;
       const path = file.path;
       if (this.app.vault.getAbstractFileByPath(path) === null) {
@@ -85,6 +98,208 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
 
   onunload(): void {
     this.view = null;
+    void this.disposeAgentRuntime().then(() => {
+      if (this.extensionFilePath) void removePiExtensionFile(this.extensionFilePath);
+    });
+  }
+
+  private get vaultBasePath(): string {
+    const adapter = this.app.vault.adapter as { getBasePath?: () => string; basePath?: string };
+    return adapter.getBasePath?.() ?? adapter.basePath ?? "";
+  }
+
+  private realVaultBasePath(): string {
+    const base = this.vaultBasePath;
+    if (!base) return "";
+    try {
+      return realpathSync(base);
+    } catch {
+      return path.resolve(base);
+    }
+  }
+
+  /** Resolves existing targets (or nearest existing ancestor) through symlinks. */
+  private async resolveVaultRealPath(relativePath: string): Promise<string | null> {
+    const base = this.vaultBasePath;
+    if (!base) return null;
+    const absolute = path.resolve(base, relativePath);
+    let current = absolute;
+    const tail: string[] = [];
+    for (let depth = 0; depth < 64; depth += 1) {
+      try {
+        await fs.lstat(current);
+        break;
+      } catch {
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        tail.unshift(path.basename(current));
+        current = parent;
+      }
+    }
+    try {
+      const realBase = await fs.realpath(current);
+      return tail.length > 0 ? path.join(realBase, ...tail) : realBase;
+    } catch {
+      return null;
+    }
+  }
+
+  private createVaultAdapter(): VaultLike {
+    const vault = this.app.vault;
+    const fileManager = (this.app as unknown as {
+      fileManager?: {
+        renameFile?: (file: TFile, newPath: string) => Promise<void>;
+        trashFile?: (file: TAbstractFile) => Promise<void>;
+      };
+    }).fileManager;
+    return {
+      read: (pathValue) => {
+        const file = vault.getAbstractFileByPath(pathValue);
+        if (!file) return Promise.reject(new Error(`文件不存在：${pathValue}`));
+        return vault.cachedRead(file as TFile);
+      },
+      process: (pathValue, fn) => {
+        const file = vault.getAbstractFileByPath(pathValue);
+        if (!file) return Promise.reject(new Error(`文件不存在：${pathValue}`));
+        return vault.process(file as TFile, (content) => fn(content));
+      },
+      create: (pathValue, content) => vault.create(pathValue, content).then(() => undefined),
+      exists: (pathValue) => vault.getAbstractFileByPath(pathValue) !== null,
+      createFolder: (pathValue) => vault.createFolder(pathValue).then(() => undefined),
+      list: async (dir) => {
+        const prefix = dir.endsWith("/") ? dir : `${dir}/`;
+        return vault.getMarkdownFiles().filter((file) => file.path.startsWith(prefix)).map((file) => file.path);
+      },
+      rename: async (oldPath, newPath) => {
+        const file = vault.getAbstractFileByPath(oldPath);
+        if (!file) throw new Error(`文件不存在：${oldPath}`);
+        if (fileManager?.renameFile) {
+          await fileManager.renameFile(file as TFile, newPath);
+          return;
+        }
+        await vault.rename(file, newPath);
+      },
+      trash: async (pathValue) => {
+        const file = vault.getAbstractFileByPath(pathValue);
+        if (!file) throw new Error(`文件不存在：${pathValue}`);
+        if (fileManager?.trashFile) {
+          await fileManager.trashFile(file);
+          return `.trash/${pathValue}`;
+        }
+        await (vault as unknown as { trash: (target: TAbstractFile, system: boolean) => Promise<void> })
+          .trash(file, true);
+        return `.trash/${pathValue}`;
+      },
+      resolveRealPath: (relativePath) => this.resolveVaultRealPath(relativePath),
+    };
+  }
+
+  private get vaultAdapter(): VaultLike {
+    if (!this.adapterImpl) this.adapterImpl = this.createVaultAdapter();
+    return this.adapterImpl;
+  }
+
+  private async initAgentRuntime(): Promise<void> {
+    const base = this.vaultBasePath;
+    if (!base) {
+      this.runtimeInitError = "无法确定当前 vault 路径";
+      return;
+    }
+    try {
+      const pluginDir = this.manifest.dir
+        ? path.join(base, this.manifest.dir)
+        : path.join(base, this.app.vault.configDir, "plugins", this.manifest.id);
+      this.extensionFilePath = await ensurePiExtensionFile(pluginDir);
+      const realBase = this.realVaultBasePath() || base;
+      this.agentToolExecutor = new AgentToolExecutor({
+        vault: this.vaultAdapter,
+        getSnapshot: () => this.snapshot,
+        refresh: (paths) => this.refreshAfterTool(paths),
+        draftInboxDir: () => this.settings.draftInboxDir,
+        scope: TOOL_ALLOWED_DIRS,
+        basePath: realBase,
+        resolveRealPath: (relativePath) => this.resolveVaultRealPath(relativePath),
+        now: () => new Date(),
+      });
+      this.agentRuntime = new AgentRuntime({
+        cliPath: this.settings.cliPath,
+        cwd: base,
+        extensionPath: this.extensionFilePath,
+        scope: TOOL_ALLOWED_DIRS,
+        executeTool: (name, args, ctx) => {
+          if (!this.agentToolExecutor) {
+            return Promise.resolve({ ok: false, status: "error", text: "工具执行器不可用", error: "工具执行器不可用" });
+          }
+          return this.agentToolExecutor.execute(name, args, ctx);
+        },
+      });
+      await this.agentRuntime.start();
+      this.runtimeInitError = "";
+    } catch (err) {
+      this.runtimeInitError = err instanceof Error ? err.message : String(err);
+      this.agentRuntime = null;
+    }
+  }
+
+  private async refreshAfterTool(paths: string[]): Promise<void> {
+    const vault = this.app.vault;
+    for (const filePath of paths) {
+      this.contentCache.delete(filePath);
+      const file = vault.getAbstractFileByPath(filePath);
+      if (file) {
+        try {
+          this.contentCache.set(filePath, await vault.cachedRead(file as TFile));
+        } catch {
+          this.contentCache.delete(filePath);
+        }
+      }
+    }
+    this.rebuildSnapshot();
+    this.refreshView();
+  }
+
+  async runAgentTools(request: AgentRunRequest): Promise<AgentRunResult> {
+    if (!this.settings.enableAgentTools || !this.settings.enableCli || !this.settings.enableModelAnswer) {
+      const reason = !this.settings.enableAgentTools
+        ? "Agent 工具循环已在设置中关闭"
+        : !this.settings.enableCli
+          ? "本机 CLI 已禁用"
+          : "真实模型回答已禁用";
+      return {
+        ok: false, text: "", finalText: "", aborted: false, error: reason,
+        startupFailed: true, toolSteps: 0, agentSessionId: request.agentSessionId, hadToolCalls: false,
+      };
+    }
+    if (!this.agentRuntime) {
+      await this.initAgentRuntime();
+    }
+    if (!this.agentRuntime) {
+      const reason = this.runtimeInitError || "Agent 工具运行时不可用";
+      return {
+        ok: false, text: "", finalText: "", aborted: false, error: reason,
+        startupFailed: true, toolSteps: 0, agentSessionId: request.agentSessionId, hadToolCalls: false,
+      };
+    }
+    try {
+      await this.agentRuntime.start();
+    } catch (err) {
+      const reason = `本地工具桥启动失败：${err instanceof Error ? err.message : String(err)}`;
+      return {
+        ok: false, text: "", finalText: "", aborted: false, error: reason,
+        startupFailed: true, toolSteps: 0, agentSessionId: request.agentSessionId, hadToolCalls: false,
+      };
+    }
+    return this.agentRuntime.run(request);
+  }
+
+  releaseAgentSession(chatSessionId: string): void {
+    this.agentRuntime?.releaseSession(chatSessionId);
+  }
+
+  async disposeAgentRuntime(): Promise<void> {
+    const runtime = this.agentRuntime;
+    this.agentRuntime = null;
+    if (runtime) await runtime.disposeAll();
   }
 
   private async activateView(): Promise<void> {
@@ -137,19 +352,6 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
     this.view?.refresh();
   }
 
-  private get vaultAdapter(): VaultLike {
-    const vault = this.app.vault;
-    return {
-      read: (path) => vault.cachedRead(vault.getAbstractFileByPath(path) as never),
-      process: (path, fn) => {
-        const file = vault.getAbstractFileByPath(path);
-        if (!file) return Promise.reject(new Error(`文件不存在：${path}`));
-        return vault.process(file as never, (content) => fn(content));
-      },
-      create: (path, content) => vault.create(path, content).then(() => undefined),
-      exists: (path) => vault.getAbstractFileByPath(path) !== null,
-    };
-  }
 
   getSnapshot(): KbSnapshot {
     return this.snapshot;
@@ -306,14 +508,20 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
       wipLimit: Number.isFinite(wip) && wip > 0 ? Math.floor(wip) : DEFAULT_SETTINGS.wipLimit,
       enableCli: typeof raw.enableCli === "boolean" ? raw.enableCli : DEFAULT_SETTINGS.enableCli,
       enableModelAnswer: typeof raw.enableModelAnswer === "boolean" ? raw.enableModelAnswer : DEFAULT_SETTINGS.enableModelAnswer,
+      enableAgentTools: typeof raw.enableAgentTools === "boolean" ? raw.enableAgentTools : DEFAULT_SETTINGS.enableAgentTools,
     };
     this.sessionCache = data?.sessions ?? [];
     await this.saveData({ settings: this.settings, sessions: this.sessionCache });
   }
 
   async saveSettings(): Promise<void> {
+    const previousCliPath = this.cli.path;
     await this.saveData({ settings: this.settings, sessions: this.sessionCache });
     this.cli = detectCli(this.settings.cliPath);
+    if (previousCliPath !== this.settings.cliPath && this.agentRuntime) {
+      await this.disposeAgentRuntime();
+      await this.initAgentRuntime();
+    }
   }
 
   openSource(ref: string): void {
@@ -345,9 +553,17 @@ class WorkbenchSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Agent 对话使用真实模型")
-      .setDesc("开启后由本机 pi-agent 依据只读白名单快照生成对话回答，并校验来源；模型不可用或超时自动回退本地规则引擎")
+      .setDesc("开启后由本机 pi-agent 依据白名单快照生成对话回答并校验来源；模型不可用或超时自动回退本地规则引擎")
       .addToggle((t) => t.setValue(this.plugin.settings.enableModelAnswer).onChange(async (v) => {
         this.plugin.settings.enableModelAnswer = v;
+        await this.plugin.saveSettings();
+      }));
+
+    new Setting(containerEl)
+      .setName("启用 Agent 工具循环（知识库受控读写）")
+      .setDesc("开启后 Agent 模式通过 pi RPC + 受控知识库工具读写白名单笔记，写入前按会话权限（只读/询问/自动编辑）确认；关闭后回退一次性模型/规则引擎，不执行任何工具写入")
+      .addToggle((t) => t.setValue(this.plugin.settings.enableAgentTools).onChange(async (v) => {
+        this.plugin.settings.enableAgentTools = v;
         await this.plugin.saveSettings();
       }));
 
@@ -361,7 +577,7 @@ class WorkbenchSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("pi-agent 认证")
-      .setDesc("认证由 pi-agent 自行管理，凭据保存在 ~/.pi/agent/auth.json，插件不读取或保存凭据。首次使用请在终端执行 pi auth login，或用 pi auth login <provider> --api-key 配置服务商 Key");
+      .setDesc("认证由 pi-agent 自行管理，凭据保存在 ~/.pi/agent/auth.json，插件不读取或保存凭据。首次使用请在终端执行 pi auth login，或用 pi auth login <provider> --api-key 配置服务商 Key；Agent 工具循环仅加载插件自带的只读/受控写入工具，不启用内置 bash/MCP");
 
     new Setting(containerEl)
       .setName("测试 pi-agent")

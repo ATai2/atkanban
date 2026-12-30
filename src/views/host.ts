@@ -1,6 +1,7 @@
 import type { App } from "obsidian";
 import type { AgentContext, ChatTurn } from "../types";
 import type { ModelAnswerResult } from "../agent/modelResponder";
+import type { AgentRunRequest, AgentRunResult } from "../agent/agentRuntime";
 import type {
   CliDetection,
   CliResult,
@@ -24,6 +25,9 @@ export interface WorkbenchHost {
     history?: ChatTurn[],
   ): Promise<ModelAnswerResult>;
   adoptDraft(draft: TaskDraft, confirmToken: string): Promise<string>;
+  runAgentTools?(request: AgentRunRequest): Promise<AgentRunResult>;
+  releaseAgentSession?(chatSessionId: string): void;
+  disposeAgentRuntime?(): Promise<void> | void;
   quickCapture(title: string): Promise<string>;
   updateEntryField(path: string, field: string, value: string): Promise<void>;
   loadSessions(): unknown;

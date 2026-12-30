@@ -147,7 +147,7 @@ function rulesCard(): string {
     "<li>结构化字段只写 frontmatter，不写行内字段</li>" +
     "<li>状态、优先级、渠道与领域取固定枚举，不自由填写</li>" +
     "<li>blocked 状态必须填写 blocked_by 与 block_reason</li>" +
-    "<li>AI 默认只读，草稿须二次确认后才写入 00_Inbox/</li>" +
+    "<li>AI 写入受会话权限控制（只读/询问/自动编辑），默认须确认；草稿采纳前不落盘</li>" +
     "</ul></details>";
 }
 

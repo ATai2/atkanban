@@ -4,9 +4,10 @@
  * content is handed to Vault.process / Vault.create.
  */
 
-import type { TaskDraft, WorkbenchSettings } from "../types";
+import type { EntryType, TaskDraft, WorkbenchSettings } from "../types";
+import { DEFAULT_SCOPE } from "../types";
 import { FrontmatterParseError, parseDocument, serializeScalar } from "./parser";
-import { inScope, isExcluded, normalizePath } from "./scope";
+import { isExcluded, normalizePath } from "./scope";
 import { SCHEMA_VERSION, validateFieldConstraints } from "./schema";
 
 export interface VaultLike {
@@ -16,11 +17,38 @@ export interface VaultLike {
   exists(path: string): boolean | Promise<boolean>;
   createFolder?(path: string): Promise<void>;
   list?(dir: string): Promise<readonly string[]>;
+  /** Moves a note inside the vault; Obsidian adapter uses fileManager.renameFile to keep links. */
+  rename?(oldPath: string, newPath: string): Promise<void>;
+  /** Moves a note to the Obsidian trash / .trash; MUST NOT physically delete. */
+  trash?(path: string): Promise<string | void>;
+  /** Resolves the real filesystem location for symlink escape checks. */
+  resolveRealPath?(path: string): Promise<string | null>;
+}
+
+export interface WriteScopeOptions {
+  scope?: readonly string[];
 }
 
 export type DraftSettings = Partial<Pick<WorkbenchSettings, "draftInboxDir">> & {
   now?: Date;
+  scope?: readonly string[];
+  /** Optional body override used by Agent create tool (legacy draft path omits it). */
+  body?: string;
+  /** Optional card type override; draft.fields.type still wins. */
+  type?: EntryType;
 };
+
+const GLOBAL_EXCLUDED_PREFIXES = [".obsidian/", ".trash/", ".git/", "_assets/"] as const;
+
+function pathWithinScope(path: string, scope: readonly string[] = DEFAULT_SCOPE): boolean {
+  const normalized = normalizePath(path);
+  if (normalized === "") return false;
+  if (GLOBAL_EXCLUDED_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return false;
+  return scope.some((prefix) => {
+    const dir = prefix.endsWith("/") ? prefix : `${prefix}/`;
+    return normalized.startsWith(dir);
+  });
+}
 
 const SAFE_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const SAFE_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -124,13 +152,26 @@ function patchFrontmatter(content: string, fields: Record<string, unknown>): str
   return [...prefix, "---", ...newYamlLines, "---", body].join("\n");
 }
 
+export function previewUpdateFields(content: string, fields: Record<string, unknown>): string {
+  assertSafeFields(fields);
+  if (Object.keys(fields).length === 0) {
+    throw new Error("没有需要更新的 frontmatter 字段");
+  }
+  return patchFrontmatter(content, fields);
+}
+
 export async function safeUpdateFields(
   vault: VaultLike,
   path: string,
   fields: Record<string, unknown>,
+  options: WriteScopeOptions = {},
 ): Promise<string> {
+  const raw = typeof path === "string" ? path.trim() : "";
+  if (raw.startsWith("/") || raw.startsWith("\\") || raw.split(/[\\/]/).includes("..")) {
+    throw new Error(`路径不在只读白名单内，拒绝写入：${path}`);
+  }
   const normalized = normalizePath(path);
-  if (!inScope(normalized)) {
+  if (!pathWithinScope(normalized, options.scope ?? DEFAULT_SCOPE)) {
     throw new Error(`路径不在只读白名单内，拒绝写入：${path}`);
   }
   assertSafeFields(fields);
@@ -140,6 +181,127 @@ export async function safeUpdateFields(
   // Pre-check existence and readability so failures never reach the write stage.
   await vault.read(normalized);
   return vault.process(normalized, (content) => patchFrontmatter(content, fields));
+}
+
+function assertWritablePath(path: string, options: WriteScopeOptions, requireMarkdown = true): string {
+  const raw = typeof path === "string" ? path.trim() : "";
+  if (!raw) throw new Error("路径不能为空");
+  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(raw) || raw.split(/[\\/]/).includes("..")) {
+    throw new Error(`路径不在只读白名单内，拒绝写入：${path}`);
+  }
+  const normalized = normalizePath(raw);
+  if (!pathWithinScope(normalized, options.scope ?? DEFAULT_SCOPE)) {
+    throw new Error(`路径不在只读白名单内，拒绝写入：${path}`);
+  }
+  if (requireMarkdown && !/\.md$/i.test(normalized)) {
+    throw new Error(`仅允许写入 Markdown 文件：${path}`);
+  }
+  return normalized;
+}
+
+/** Appends markdown to an existing note while preserving all existing bytes. */
+export async function appendNote(
+  vault: VaultLike,
+  path: string,
+  content: string,
+  options: WriteScopeOptions = {},
+): Promise<string> {
+  const normalized = assertWritablePath(path, options);
+  if (typeof content !== "string" || content.trim() === "") {
+    throw new Error("追加内容不能为空");
+  }
+  await vault.read(normalized);
+  return vault.process(normalized, (existing) => {
+    const endsWithNewline = existing.endsWith("\n");
+    const prefix = endsWithNewline ? "" : "\n";
+    const addition = content.replace(/\r\n?/g, "\n");
+    const suffix = addition.endsWith("\n") ? "" : "\n";
+    return `${existing}${prefix}${addition}${suffix}`;
+  });
+}
+
+/** Replaces an exact text fragment, keeping the rest of the note unchanged. */
+export async function editNote(
+  vault: VaultLike,
+  path: string,
+  oldText: string,
+  newText: string,
+  options: WriteScopeOptions & { replaceAll?: boolean } = {},
+): Promise<string> {
+  const normalized = assertWritablePath(path, options);
+  if (typeof oldText !== "string" || oldText === "") {
+    throw new Error("oldText 不能为空");
+  }
+  if (typeof newText !== "string") {
+    throw new Error("newText 必须为字符串");
+  }
+  await vault.read(normalized);
+  return vault.process(normalized, (existing) => {
+    const first = existing.indexOf(oldText);
+    if (first === -1) {
+      throw new Error("未在目标笔记中找到要替换的文本");
+    }
+    const second = existing.indexOf(oldText, first + oldText.length);
+    if (second !== -1 && !options.replaceAll) {
+      throw new Error("oldText 在笔记中匹配到多处，请提供更精确的片段或设置 replaceAll");
+    }
+    if (options.replaceAll) {
+      return existing.split(oldText).join(newText);
+    }
+    return `${existing.slice(0, first)}${newText}${existing.slice(first + oldText.length)}`;
+  });
+}
+
+/** Moves/renames a note within the whitelist; adapter rename keeps wikilinks resolvable. */
+export async function moveNote(
+  vault: VaultLike,
+  fromPath: string,
+  toPath: string,
+  options: WriteScopeOptions = {},
+): Promise<string> {
+  const from = assertWritablePath(fromPath, options);
+  const to = assertWritablePath(toPath, options);
+  if (from === to) {
+    throw new Error("源路径与目标路径相同，无需移动");
+  }
+  if (!(await vault.exists(from))) {
+    throw new Error(`文件不存在：${from}`);
+  }
+  if (await vault.exists(to)) {
+    throw new Error(`目标路径已存在，拒绝覆盖：${to}`);
+  }
+  if (!vault.rename) {
+    throw new Error("当前写入适配器不支持移动/重命名，操作未执行");
+  }
+  await vault.rename(from, to);
+  return to;
+}
+
+/** Moves a note to the Obsidian trash (or .trash fallback); never deletes physically. */
+export async function deleteNote(
+  vault: VaultLike,
+  path: string,
+  options: WriteScopeOptions & { trashDir?: string } = {},
+): Promise<string> {
+  const normalized = assertWritablePath(path, options);
+  if (!(await vault.exists(normalized))) {
+    throw new Error(`文件不存在：${normalized}`);
+  }
+  if (vault.trash) {
+    const result = await vault.trash(normalized);
+    return typeof result === "string" && result ? result : `.trash/${normalized}`;
+  }
+  if (vault.rename) {
+    const trashDir = normalizePath(options.trashDir ?? ".trash").replace(/\/+$/, "") || ".trash";
+    const base = normalized.split("/").pop() ?? "note.md";
+    let target = `${trashDir}/${Date.now().toString(36)}-${base}`;
+    for (let i = 1; await vault.exists(target) && i < 100; i += 1) {
+      target = `${trashDir}/${Date.now().toString(36)}-${i}-${base}`;
+    }
+    await vault.rename(normalized, target);
+    return target;
+  }
+  throw new Error("当前写入适配器不支持移至回收站，拒绝物理删除");
 }
 
 function dateParts(date: Date): { stamp: string; isoDate: string } {
@@ -210,9 +372,13 @@ export async function createDraftCard(
   }
   assertSafeFields(draft.fields);
 
-  const dir = normalizePath(settings.draftInboxDir ?? DEFAULT_INBOX).replace(/\/+$/, "");
-  if (dir === "" || !inScope(`${dir}/probe.md`)) {
-    throw new Error(`草稿目录不在白名单内，拒绝写入：${settings.draftInboxDir ?? DEFAULT_INBOX}`);
+  const rawDir = settings.draftInboxDir ?? DEFAULT_INBOX;
+  if (typeof rawDir === "string" && (rawDir.trim().startsWith("/") || rawDir.trim().startsWith("\\") || rawDir.split(/[\\/]/).includes(".."))) {
+    throw new Error(`草稿目录不在白名单内，拒绝写入：${rawDir}`);
+  }
+  const dir = normalizePath(rawDir).replace(/\/+$/, "");
+  if (dir === "" || !pathWithinScope(`${dir}/__probe__.md`, settings.scope ?? DEFAULT_SCOPE)) {
+    throw new Error(`草稿目录不在白名单内，拒绝写入：${rawDir}`);
   }
   const now = settings.now ?? new Date();
   const { stamp, isoDate } = dateParts(now);
@@ -220,12 +386,23 @@ export async function createDraftCard(
   if (explicitId !== "" && !SAFE_ID_PATTERN.test(explicitId)) {
     throw new Error(`非法的任务 id：${explicitId}`);
   }
+  const requestedType = String(draft.fields.type ?? settings.type ?? "task");
+  const idPrefixMap: Record<string, string> = {
+    task: "task",
+    knowledge: "note",
+    topic: "topic",
+    project: "prj",
+    doc: "doc",
+    review: "review",
+    base: "base",
+  };
+  const idPrefix = idPrefixMap[requestedType] ?? "task";
 
   let id = explicitId;
   let targetPath = "";
   for (let attempt = 1; attempt <= 999; attempt += 1) {
     const seq = String(attempt).padStart(3, "0");
-    const candidateId = explicitId || `task-${stamp}-${seq}`;
+    const candidateId = explicitId || `${idPrefix}-${stamp}-${seq}`;
     const candidate = `${dir}/${stamp}-${seq}-${safeTitleStem(title)}.md`;
     if (await vault.exists(candidate)) {
       if (explicitId && (await findExistingId(vault, dir, candidate)) === explicitId) {
@@ -261,21 +438,35 @@ export async function createDraftCard(
     throw new Error("无法分配可用的任务草稿路径");
   }
 
+  const defaultStatusByType: Record<string, string> = {
+    task: "todo",
+    knowledge: "inbox",
+    topic: "idea",
+    project: "进行中",
+    doc: "draft",
+    review: "draft",
+    base: "active",
+  };
+  const baseFields: Record<string, unknown> = requestedType === "task"
+    ? {
+        project: "",
+        priority: "P2",
+        due: "",
+        blocked_by: "",
+        block_reason: "",
+        dod: "",
+      }
+    : {};
   const frontmatter: Record<string, unknown> = {
     id,
-    type: "task",
+    type: requestedType,
     title,
-    status: "todo",
+    status: defaultStatusByType[requestedType] ?? "todo",
     tags: [],
     created: isoDate,
     updated: isoDate,
     schema_version: SCHEMA_VERSION,
-    project: "",
-    priority: "P2",
-    due: "",
-    blocked_by: "",
-    block_reason: "",
-    dod: "",
+    ...baseFields,
     ...draft.fields,
   };
   const errors = validateFieldConstraints(frontmatter);
@@ -285,20 +476,36 @@ export async function createDraftCard(
 
   const yamlLines = Object.entries(frontmatter).flatMap(([key, value]) => serializeFieldLines(key, value));
   const targetDir = normalizePath(draft.targetDir);
-  const bodyLines = [
-    `# ${title}`,
-    "",
-    "## 目标",
-    "",
-    "（待补充）",
-    "",
-    "## 验收标准",
-    "",
-    "（待补充）",
-    "",
-    "## 依据来源",
-    ...basisLines(draft),
-  ];
+  let bodyLines: string[];
+  if (typeof settings.body === "string") {
+    bodyLines = [settings.body.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "")];
+  } else if (requestedType === "task") {
+    bodyLines = [
+      `# ${title}`,
+      "",
+      "## 目标",
+      "",
+      "（待补充）",
+      "",
+      "## 验收标准",
+      "",
+      "（待补充）",
+      "",
+      "## 依据来源",
+      ...basisLines(draft),
+    ];
+  } else {
+    bodyLines = [
+      `# ${title}`,
+      "",
+      "## 正文",
+      "",
+      "（待补充）",
+      "",
+      "## 依据来源",
+      ...basisLines(draft),
+    ];
+  }
   if (targetDir !== "" && targetDir !== dir && !isExcluded(targetDir)) {
     bodyLines.push("", `建议归档目录：${targetDir}`);
   }

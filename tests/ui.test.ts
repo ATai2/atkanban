@@ -209,7 +209,7 @@ test("ui: chat pane renders welcome cards and controls", () => {
     getSession: () => session,
     getSnapshot: () => snapshot,
     getCliDetection: () => cli,
-    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true },
+    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true, enableAgentTools: true },
     runCli: async () => ({ command: "", exitCode: 0, durationMs: 0, output: "", stderr: "", aborted: false, error: "" }),
     answerWithModel: async () => ({ answer: { title: "", level: "no_hit", flag: "无命中", paragraphs: [], bullets: [], warnings: [], sources: [], intent: "qa" }, usedModel: false }),
     adoptDraft: async () => "00_Inbox/test.md",
@@ -565,7 +565,7 @@ test("ui: chat pane exposes accessible popovers, live status and button cites", 
     getSession: () => session,
     getSnapshot: () => snapshot,
     getCliDetection: () => cli,
-    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true },
+    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true, enableAgentTools: true },
     runCli: async () => ({ command: "", exitCode: 0, durationMs: 0, output: "", stderr: "", aborted: false, error: "" }),
     answerWithModel: async () => ({ answer: { title: "", level: "no_hit", flag: "无命中", paragraphs: [], bullets: [], warnings: [], sources: [], intent: "qa" }, usedModel: false }),
     adoptDraft: async () => "00_Inbox/test.md",
@@ -602,7 +602,7 @@ test("ui: cli mode renders real CLI output instead of local rule answer", async 
     getSession: () => session,
     getSnapshot: () => snapshot,
     getCliDetection: () => cli,
-    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true },
+    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true, enableAgentTools: true },
     runCli: async (opts) => {
       spawnCalled = true;
       opts.onChunk?.("CLI 真实输出");
@@ -657,7 +657,7 @@ test("ui: agent mode passes conversation history to the real model", async () =>
     getSession: () => session,
     getSnapshot: () => snapshot,
     getCliDetection: () => cli,
-    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true },
+    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true, enableAgentTools: true },
     runCli: async () => ({ command: "", exitCode: 0, durationMs: 0, output: "", stderr: "", aborted: false, error: "" }),
     answerWithModel: async (_snap, _q, _ctx, _signal, history) => {
       capturedHistory = history;
@@ -679,4 +679,461 @@ test("ui: agent mode passes conversation history to the real model", async () =>
   const html = el.querySelector('[data-role="messages"]').innerHTML;
   assert.ok(html.includes("通用回答（未引用知识库）"));
   assert.ok(html.includes("它使用 schema 驱动检索。"));
+});
+
+test("ui: legacy sessions default to ask permission and normalize stale tool states", async () => {
+  const { normalizeSessions } = await import("../src/views/sessionState");
+  const { sessionPermissionMode } = await import("../src/views/ChatPane");
+  const legacy = normalizeSessions([
+    {
+      id: "sess-old",
+      title: "旧会话",
+      time: "今天 10:00",
+      cliSessionId: "",
+      messages: [
+        {
+          id: "a1",
+          role: "agent",
+          mode: "agent",
+          text: "部分输出",
+          time: "今天 10:00",
+          status: "streaming",
+          tools: [
+            { id: "t1", name: "kb.update_fields", args: "{}", status: "awaiting_approval", duration: "", detail: "", error: "" },
+            { id: "t2", name: "kb.read", args: "{}", status: "running", duration: "", detail: "", error: "" },
+          ],
+        },
+      ],
+    },
+  ]);
+  assert.equal(legacy.length, 1);
+  assert.equal(legacy[0].toolPermissionMode, "ask");
+  assert.equal(legacy[0].messages[0].status, "stopped");
+  assert.deepEqual(legacy[0].messages[0].tools?.map((t) => t.status), ["stopped", "stopped"]);
+  assert.equal(sessionPermissionMode(undefined), "ask");
+  assert.equal(sessionPermissionMode(legacy[0]), "ask");
+
+  const preserved = normalizeSessions([
+    {
+      id: "sess-auto",
+      title: "自动",
+      time: "今天 10:00",
+      cliSessionId: "",
+      toolPermissionMode: "auto-edit",
+      agentSessionId: "atkanban-agent-x",
+      messages: [
+        {
+          id: "a2",
+          role: "agent",
+          mode: "agent",
+          text: "完成",
+          time: "今天 10:00",
+          status: "done",
+          tools: [
+            { id: "t3", name: "kb.update_fields", args: "{}", status: "success", duration: "0.2s", detail: "已更新", error: "", path: "02_任务/x.md" },
+          ],
+        },
+      ],
+    },
+  ]);
+  assert.equal(preserved[0].toolPermissionMode, "auto-edit");
+  assert.equal(preserved[0].agentSessionId, "atkanban-agent-x");
+  assert.equal(preserved[0].messages[0].tools?.[0].path, "02_任务/x.md");
+});
+
+test("ui: composer permission control cycles and persists session mode", () => {
+  const el = makeEl();
+  const session = makeSession();
+  let saves = 0;
+  const pane = new ChatPane(el, {
+    getSession: () => session,
+    getSnapshot: () => snapshot,
+    getCliDetection: () => cli,
+    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true, enableAgentTools: true },
+    runCli: async () => ({ command: "", exitCode: 0, durationMs: 0, output: "", stderr: "", aborted: false, error: "" }),
+    answerWithModel: async () => ({ answer: { title: "", level: "no_hit", flag: "无命中", paragraphs: [], bullets: [], warnings: [], sources: [], intent: "qa" }, usedModel: false }),
+    adoptDraft: async () => "00_Inbox/test.md",
+    onChange() { saves += 1; },
+    openRef() {},
+  });
+  pane.render();
+  const permissionBtn = el.querySelector('[data-act="permission"]');
+  assert.equal(permissionBtn.textContent, "权限：询问");
+  assert.ok(permissionBtn.attrs["aria-label"].includes("询问"));
+  (pane as unknown as { cyclePermission(): void }).cyclePermission();
+  assert.equal(session.toolPermissionMode, "auto-edit");
+  assert.equal(permissionBtn.textContent, "权限：自动编辑");
+  (pane as unknown as { cyclePermission(): void }).cyclePermission();
+  assert.equal(session.toolPermissionMode, "read-only");
+  assert.equal(permissionBtn.textContent, "权限：只读");
+  assert.ok(permissionBtn.classList.contains("read-only"));
+  (pane as unknown as { cyclePermission(): void }).cyclePermission();
+  assert.equal(session.toolPermissionMode, "ask");
+  assert.ok(saves >= 3);
+});
+
+test("ui: agent tool loop renders approval card, allows via click and persists audit", async () => {
+  const el = makeEl();
+  const session = makeSession();
+  const opened: string[] = [];
+  let approvalRequested = 0;
+  let approvalDecision = "";
+  let observedToolStart = false;
+  const pane = new ChatPane(el, {
+    getSession: () => session,
+    getSnapshot: () => syntheticSnapshot(),
+    getCliDetection: () => cli,
+    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true, enableAgentTools: true },
+    runCli: async () => ({ command: "", exitCode: 0, durationMs: 0, output: "", stderr: "", aborted: false, error: "" }),
+    answerWithModel: async () => ({ answer: { title: "", level: "no_hit", flag: "无命中", paragraphs: [], bullets: [], warnings: [], sources: [], intent: "qa" }, usedModel: false }),
+    adoptDraft: async () => "00_Inbox/test.md",
+    onChange() {},
+    openRef(ref) { opened.push(ref); },
+    approvalTimeoutMs: 5000,
+    async runAgentTools(request) {
+      request.onToolStart?.({
+        id: "call-1",
+        name: "kb.update_fields",
+        rawName: "kb_update_fields",
+        args: { path: "02_任务/001.md", fields: { status: "doing" } },
+        argsText: JSON.stringify({ path: "02_任务/001.md", fields: { status: "doing" } }),
+      });
+      observedToolStart = true;
+      approvalRequested += 1;
+      approvalDecision = await request.requestApproval({
+        toolCallId: "call-1",
+        name: "kb.update_fields",
+        operation: "更新字段",
+        path: "02_任务/001.md",
+        fields: { status: "doing" },
+        preview: "@@ -4,1 +4,1 @@\n- status: todo\n+ status: doing",
+        summary: "更新状态",
+      });
+      request.onToolEnd?.({
+        id: "call-1",
+        name: "kb.update_fields",
+        rawName: "kb_update_fields",
+        text: "已更新 02_任务/001.md：status",
+        isError: false,
+        durationMs: 120,
+        details: { status: "success", path: "02_任务/001.md", operation: "更新字段" },
+      });
+      return {
+        ok: true,
+        text: "已完成状态更新。",
+        finalText: "已完成状态更新。",
+        aborted: false,
+        error: "",
+        startupFailed: false,
+        toolSteps: 1,
+        hadToolCalls: true,
+        agentSessionId: "atkanban-agent-1",
+      };
+    },
+  });
+  pane.render();
+  pane.submit("把任务状态改为 doing");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(observedToolStart, true);
+  assert.equal(approvalRequested, 1);
+  assert.equal(session.messages.at(-1)?.tools?.[0].status, "awaiting_approval");
+  assert.ok(session.messages.at(-1)?.tools?.[0].preview?.includes("- status: todo"));
+  const html = el.querySelector('[data-role="messages"]').innerHTML;
+  assert.ok(html.includes('class="wb-approval-card"'));
+  assert.ok(html.includes('role="alertdialog"'));
+  assert.ok(html.includes('aria-label="工具写入确认：kb.update_fields"'));
+  assert.ok(html.includes('data-approval-allow="call-1"'));
+  assert.ok(html.includes('data-approval-deny="call-1"'));
+  assert.ok(html.includes("更新字段"));
+  assert.ok(html.includes("02_任务/001.md"));
+  assert.ok(html.includes("- status: todo"));
+  assert.ok(html.includes("+ status: doing"));
+
+  // Simulate delegated click on the Allow button.
+  const target = {
+    dataset: { approvalAllow: "call-1" },
+    hasAttribute: (name: string) => name === "data-approval-allow",
+    getAttribute: (name: string) => name === "data-approval-allow" ? "call-1" : null,
+    closest(selector: string) {
+      if (selector.includes("data-approval-allow")) return target;
+      return null;
+    },
+  };
+  for (const fn of (el._listeners.click ?? []) as Array<(ev: any) => void>) fn({ target, preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(approvalDecision, "allow");
+  const agentMsg = session.messages.at(-1)!;
+  assert.equal(agentMsg.status, "done");
+  assert.equal(agentMsg.tools?.[0].status, "success");
+  assert.equal(agentMsg.tools?.[0].path, "02_任务/001.md");
+  assert.equal(agentMsg.tools?.[0].duration, "0.1s");
+  assert.equal(agentMsg.tools?.[0].operation, "更新字段");
+  assert.ok(agentMsg.text.includes("已完成状态更新。"));
+  assert.ok(agentMsg.text.includes("变更文件"));
+  assert.ok(agentMsg.text.includes("02_任务/001.md"));
+  assert.equal(agentMsg.answer?.sources[0].path, "02_任务/001.md");
+  assert.equal(session.agentSessionId, "atkanban-agent-1");
+  const doneHtml = el.querySelector('[data-role="messages"]').innerHTML;
+  assert.ok(doneHtml.includes('data-open-path="02_任务/001.md"'));
+  assert.ok(doneHtml.includes('class="wb-tool-args"'));
+  assert.ok(doneHtml.includes('class="wb-tool-path"'));
+
+  // Path click opens the note through the host callback.
+  const openTarget = {
+    dataset: { openPath: "02_任务/001.md" },
+    closest(selector: string) {
+      if (selector === "[data-open-path]") return openTarget;
+      return null;
+    },
+  };
+  for (const fn of el._listeners.click ?? []) fn({ target: openTarget, preventDefault() {} });
+  assert.deepEqual(opened, ["02_任务/001.md"]);
+});
+
+test("ui: approval deny, Escape cancel and timeout return denials and mark tool cards", async () => {
+  for (const mode of ["deny", "escape", "timeout"] as const) {
+    const el = makeEl();
+    const session = makeSession();
+    let decision = "";
+    const pane = new ChatPane(el, {
+      getSession: () => session,
+      getSnapshot: () => snapshot,
+      getCliDetection: () => cli,
+      settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true, enableAgentTools: true },
+      runCli: async () => ({ command: "", exitCode: 0, durationMs: 0, output: "", stderr: "", aborted: false, error: "" }),
+      answerWithModel: async () => ({ answer: { title: "", level: "no_hit", flag: "无命中", paragraphs: [], bullets: [], warnings: [], sources: [], intent: "qa" }, usedModel: false }),
+      adoptDraft: async () => "00_Inbox/test.md",
+      onChange() {},
+      openRef() {},
+      approvalTimeoutMs: mode === "timeout" ? 25 : 5000,
+      async runAgentTools(request) {
+        request.onToolStart?.({
+          id: "call-x",
+          name: "kb.delete",
+          rawName: "kb_delete",
+          args: { path: "02_任务/001.md" },
+          argsText: '{"path":"02_任务/001.md"}',
+        });
+        decision = await request.requestApproval({
+          toolCallId: "call-x",
+          name: "kb.delete",
+          operation: "移至回收站",
+          path: "02_任务/001.md",
+          preview: "移至回收站：02_任务/001.md",
+          summary: "删除确认",
+        });
+        const denied = decision !== "allow";
+        request.onToolEnd?.({
+          id: "call-x",
+          name: "kb.delete",
+          rawName: "kb_delete",
+          text: denied ? "操作已取消，未修改任何文件。" : "已删除",
+          isError: denied,
+          durationMs: 5,
+          details: { status: denied ? "denied" : "success", path: "02_任务/001.md" },
+        });
+        return {
+          ok: true,
+          text: "未执行删除。",
+          finalText: "未执行删除。",
+          aborted: false,
+          error: "",
+          startupFailed: false,
+          toolSteps: 1,
+          hadToolCalls: true,
+        };
+      },
+    });
+    pane.render();
+    pane.submit("删除这条");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(session.messages.at(-1)?.tools?.[0].status, "awaiting_approval");
+    if (mode === "deny") {
+      const target = {
+        dataset: { approvalDeny: "call-x" },
+        hasAttribute: () => false,
+        getAttribute: (name: string) => name === "data-approval-deny" ? "call-x" : null,
+        closest(selector: string) {
+          if (selector.includes("data-approval-deny")) return target;
+          return null;
+        },
+      };
+      for (const fn of (el._listeners.click ?? []) as Array<(ev: any) => void>) fn({ target, preventDefault() {} });
+    } else if (mode === "escape") {
+      for (const fn of (el._listeners.keydown ?? []) as Array<(ev: any) => void>) fn({ key: "Escape", preventDefault() {} });
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 45));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(decision, mode === "deny" ? "deny" : mode === "escape" ? "cancelled" : "timeout");
+    const agentMsg = session.messages.at(-1)!;
+    assert.equal(agentMsg.status, "done");
+    assert.equal(agentMsg.tools?.[0].status, "denied");
+    assert.ok(agentMsg.tools?.[0].error?.includes("未修改"));
+    assert.ok(agentMsg.text.includes("未执行删除。"));
+    assert.ok(agentMsg.text.includes("被拒绝或取消"));
+  }
+});
+
+test("ui: stop during agent run cancels pending approval, marks tools stopped and releases session", async () => {
+  const el = makeEl();
+  const session = makeSession();
+  let releaseSessionId = "";
+  let signalAborted = false;
+  let approvalPromise: Promise<string> | null = null;
+  const pane = new ChatPane(el, {
+    getSession: () => session,
+    getSnapshot: () => snapshot,
+    getCliDetection: () => cli,
+    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true, enableAgentTools: true },
+    runCli: async () => ({ command: "", exitCode: 0, durationMs: 0, output: "", stderr: "", aborted: false, error: "" }),
+    answerWithModel: async () => ({ answer: { title: "", level: "no_hit", flag: "无命中", paragraphs: [], bullets: [], warnings: [], sources: [], intent: "qa" }, usedModel: false }),
+    adoptDraft: async () => "00_Inbox/test.md",
+    onChange() {},
+    openRef() {},
+    releaseAgentSession(id) { releaseSessionId = id; },
+    approvalTimeoutMs: 5000,
+    async runAgentTools(request) {
+      request.signal?.addEventListener("abort", () => { signalAborted = true; });
+      request.onToolStart?.({
+        id: "call-stop",
+        name: "kb.append",
+        rawName: "kb_append",
+        args: { path: "02_任务/001.md", content: "x" },
+        argsText: '{"path":"02_任务/001.md","content":"x"}',
+      });
+      approvalPromise = request.requestApproval({
+        toolCallId: "call-stop",
+        name: "kb.append",
+        operation: "追加正文",
+        path: "02_任务/001.md",
+        preview: "+ x",
+        summary: "追加",
+      });
+      const decision = await approvalPromise;
+      return {
+        ok: false,
+        text: "",
+        finalText: "",
+        aborted: true,
+        error: "",
+        startupFailed: false,
+        toolSteps: 1,
+        hadToolCalls: true,
+        _decision: decision,
+      } as any;
+    },
+  });
+  pane.render();
+  pane.submit("追加内容");
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(session.messages.at(-1)?.tools?.[0].status, "awaiting_approval");
+  pane.stop();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(releaseSessionId, "sess-1");
+  assert.equal(signalAborted, true);
+  assert.equal(await approvalPromise, "cancelled");
+  const agentMsg = session.messages.at(-1)!;
+  assert.equal(agentMsg.status, "stopped");
+  assert.equal(agentMsg.tools?.[0].status, "stopped");
+  assert.equal(agentMsg.tools?.[0].duration, "—");
+});
+
+test("ui: runtime startup failure falls back to one-shot model without tool writes", async () => {
+  const el = makeEl();
+  const session = makeSession();
+  let runtimeCalls = 0;
+  let modelCalls = 0;
+  let capturedHistory: unknown = null;
+  const pane = new ChatPane(el, {
+    getSession: () => session,
+    getSnapshot: () => snapshot,
+    getCliDetection: () => cli,
+    settings: { cliPath: "/bin/pi", draftInboxDir: "00_Inbox/", wipLimit: 3, enableCli: true, enableModelAnswer: true, enableAgentTools: true },
+    runCli: async () => ({ command: "", exitCode: 0, durationMs: 0, output: "", stderr: "", aborted: false, error: "" }),
+    answerWithModel: async (_snap, _q, _ctx, _signal, history) => {
+      modelCalls += 1;
+      capturedHistory = history;
+      return {
+        answer: { title: "", level: "general", flag: "通用回答（未引用知识库）", paragraphs: ["回退后的回答。"], bullets: [], warnings: [], sources: [], intent: "qa" },
+        usedModel: true,
+      };
+    },
+    adoptDraft: async () => "00_Inbox/test.md",
+    onChange() {},
+    openRef() {},
+    async runAgentTools() {
+      runtimeCalls += 1;
+      return {
+        ok: false,
+        text: "",
+        finalText: "",
+        aborted: false,
+        error: "spawn ENOENT",
+        startupFailed: true,
+        toolSteps: 0,
+        hadToolCalls: false,
+      };
+    },
+  });
+  pane.render();
+  pane.submit("介绍一下墨脱");
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  assert.equal(runtimeCalls, 1);
+  assert.equal(modelCalls, 1);
+  assert.equal(Array.isArray(capturedHistory), true);
+  const agentMsg = session.messages.at(-1)!;
+  assert.equal(agentMsg.status, "done");
+  assert.ok(agentMsg.text.includes("回退后的回答。"));
+  assert.ok(agentMsg.text.includes("已回退原有回答路径"));
+  assert.ok(agentMsg.text.includes("spawn ENOENT"));
+  assert.ok(agentMsg.tools?.some((tool) => tool.name === "model.answer"));
+  assert.ok(el.querySelector('[data-role="messages"]').innerHTML.includes("已回退原有回答路径"));
+});
+
+test("ui: disabling agent tools or CLI skips runtime and explains fallback", async () => {
+  for (const variant of ["tools-off", "cli-off"] as const) {
+    const el = makeEl();
+    const session = makeSession();
+    let runtimeCalls = 0;
+    let modelCalls = 0;
+    const settings = {
+      cliPath: "/bin/pi",
+      draftInboxDir: "00_Inbox/",
+      wipLimit: 3,
+      enableCli: variant !== "cli-off",
+      enableModelAnswer: true,
+      enableAgentTools: variant !== "tools-off",
+    };
+    const pane = new ChatPane(el, {
+      getSession: () => session,
+      getSnapshot: () => snapshot,
+      getCliDetection: () => cli,
+      settings,
+      runCli: async () => ({ command: "", exitCode: 0, durationMs: 0, output: "", stderr: "", aborted: false, error: "" }),
+      answerWithModel: async () => {
+        modelCalls += 1;
+        return {
+          answer: { title: "", level: "general", flag: "通用回答（未引用知识库）", paragraphs: ["回退回答。"], bullets: [], warnings: [], sources: [], intent: "qa" },
+          usedModel: true,
+        };
+      },
+      adoptDraft: async () => "00_Inbox/test.md",
+      onChange() {},
+      openRef() {},
+      async runAgentTools() {
+        runtimeCalls += 1;
+        throw new Error("should not be called");
+      },
+    });
+    pane.render();
+    pane.submit("介绍一下墨脱");
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    assert.equal(runtimeCalls, 0);
+    assert.equal(modelCalls, variant === "tools-off" ? 1 : 0);
+    const agentMsg = session.messages.at(-1)!;
+    assert.equal(agentMsg.status, "done");
+    assert.ok(agentMsg.text.includes(variant === "tools-off" ? "Agent 工具循环已在设置中关闭" : "本机 CLI 已禁用"));
+    assert.ok(agentMsg.answer?.warnings.some((w) => w.includes("已回退")));
+  }
 });

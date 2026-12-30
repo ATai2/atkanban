@@ -3,6 +3,7 @@ import type { ChatSession, KbEntry, KbRef } from "../types";
 import type { WorkbenchHost } from "./host";
 import { ChatPane } from "./ChatPane";
 import { escapeHtml, SessionSidebar } from "./SessionSidebar";
+import { normalizeSessions } from "./sessionState";
 import { DEFAULT_VIEW, WorkbenchPane } from "./WorkbenchPane";
 
 export const WORKBENCH_VIEW_TYPE = "obsidian-workbench-view";
@@ -48,24 +49,6 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function normalizeSessions(raw: unknown): ChatSession[] {
-  if (!Array.isArray(raw) || !raw.length) return [];
-  return raw.map((s) => {
-    const item = s as ChatSession;
-    return {
-      ...item,
-      messages: (item.messages ?? []).map((m) => {
-        if (m.role === "agent" && (m.status === "streaming" || m.status === "queued")) {
-          m.status = "stopped";
-          (m.tools ?? []).forEach((t) => {
-            if (t.status === "running" || t.status === "queued") t.status = "stopped";
-          });
-        }
-        return m;
-      }),
-    };
-  });
-}
 
 export class WorkbenchView extends ItemView {
   private sessions: ChatSession[] = [];
@@ -134,6 +117,8 @@ export class WorkbenchView extends ItemView {
       runCli: (opts) => this.host.runCli(opts),
       answerWithModel: (snap, q, ctx, signal, history) => this.host.answerWithModel(snap, q, ctx, signal, history),
       adoptDraft: (draft, token) => this.host.adoptDraft(draft, token),
+      runAgentTools: this.host.runAgentTools ? (req) => this.host.runAgentTools!(req) : undefined,
+      releaseAgentSession: this.host.releaseAgentSession ? (id) => this.host.releaseAgentSession!(id) : undefined,
       onChange: () => this.saveAndRefreshSidebar(),
       openRef: (ref) => this.openRef(ref),
     });
@@ -180,6 +165,7 @@ export class WorkbenchView extends ItemView {
 
   async onClose(): Promise<void> {
     this.chatPane?.stop();
+    await this.host.disposeAgentRuntime?.();
     this.save();
   }
 
@@ -210,7 +196,14 @@ export class WorkbenchView extends ItemView {
   }
 
   private createSession(title = "新对话"): ChatSession {
-    return { id: uid("sess"), title, time: clock(), cliSessionId: "", messages: [] };
+    return {
+      id: uid("sess"),
+      title,
+      time: clock(),
+      cliSessionId: "",
+      toolPermissionMode: "ask",
+      messages: [],
+    };
   }
 
   private activeSession(): ChatSession | undefined {
@@ -227,17 +220,22 @@ export class WorkbenchView extends ItemView {
   }
 
   private createAndSwitch(): void {
+    const previous = this.activeId;
     this.chatPane.stop();
+    if (previous) this.host.releaseAgentSession?.(previous);
     const s = this.createSession();
     this.sessions.unshift(s);
     this.activeId = s.id;
     this.switchView("ai");
     this.saveAndRefreshSidebar();
+    this.chatPane.render();
   }
 
   private selectSession(id: string): void {
     if (id === this.activeId) return;
+    const previous = this.activeId;
     this.chatPane.stop();
+    if (previous) this.host.releaseAgentSession?.(previous);
     this.activeId = id;
     this.switchView("ai");
     this.sidebar.render();
@@ -253,6 +251,7 @@ export class WorkbenchView extends ItemView {
 
   private removeSession(id: string): void {
     this.chatPane.stop();
+    this.host.releaseAgentSession?.(id);
     this.sessions = this.sessions.filter((s) => s.id !== id);
     if (!this.sessions.length) this.sessions.push(this.createSession());
     if (this.activeId === id) this.activeId = this.sessions[0].id;
