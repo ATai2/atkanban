@@ -3,6 +3,12 @@ import { buildSnapshot } from "./kb/scope";
 import { createDraftCard, draftConfirmToken, safeUpdateFields, type VaultLike } from "./kb/writer";
 import { detectCli } from "./cli/command";
 import {
+  checkCliCompat,
+  repairCliCompat as applyCliCompatRepair,
+  type CliCompatRepairResult,
+  type CliCompatStatus,
+} from "./cli/compat";
+import {
   clearCliCredentials,
   getCredentialStatus,
   migrateLegacyCredentials,
@@ -39,11 +45,19 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
   private cli: CliDetection = {
     available: false, path: DEFAULT_SETTINGS.cliPath, version: "", reason: "尚未检测",
   };
+  private compat: CliCompatStatus = checkCliCompat("");
   private view: WorkbenchView | null = null;
 
   async onload(): Promise<void> {
     await this.loadSettings();
     this.cli = detectCli(this.settings.cliPath);
+    this.compat = checkCliCompat(this.settings.cliPath);
+    if (this.compat.needsRepair) {
+      new Notice(
+        `WorkBuddy CLI 缺少兼容入口：${this.compat.missing.join("、")}。可在设置页点击「修复 CLI 入口」`,
+        10000,
+      );
+    }
     await this.loadAllContent();
     this.rebuildSnapshot();
 
@@ -60,6 +74,15 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
       id: "open-workbench",
       name: "打开三栏工作台与 AI 对话",
       callback: () => { void this.activateView(); },
+    });
+
+    this.addCommand({
+      id: "repair-cli-compat",
+      name: "修复 WorkBuddy CLI 兼容入口",
+      callback: () => {
+        const result = this.repairCliCompat();
+        new Notice(result.message, 8000);
+      },
     });
 
     this.addCommand({
@@ -163,6 +186,26 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
     return this.cli;
   }
 
+  getCliCompatStatus(): CliCompatStatus {
+    return this.compat;
+  }
+
+  /** Re-checks the CLI compatibility shims against the configured CLI path. */
+  refreshCliCompat(): CliCompatStatus {
+    this.compat = checkCliCompat(this.settings.cliPath);
+    return this.compat;
+  }
+
+  /** Rewrites missing shims, then refreshes detection and compat status. */
+  repairCliCompat(): CliCompatRepairResult {
+    const result = applyCliCompatRepair(this.settings.cliPath);
+    this.compat = checkCliCompat(this.settings.cliPath);
+    if (result.ok) {
+      this.cli = detectCli(this.settings.cliPath);
+    }
+    return result;
+  }
+
   async runCli(options: CliRunOptions): Promise<CliResult> {
     if (!this.settings.enableCli) {
       return { command: "", exitCode: null, durationMs: 0, output: "", stderr: "", aborted: false, error: "CLI 已在设置中禁用" };
@@ -235,6 +278,46 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
     clearCliCredentials(this.secretStore());
   }
 
+  /**
+   * Runs a minimal one-shot CLI prompt with the stored credentials to verify
+   * they are accepted. Explicit user action only: with valid credentials this
+   * consumes a single short model call.
+   */
+  async probeCliCredentials(): Promise<{ ok: boolean; message: string }> {
+    if (!this.settings.enableCli) {
+      return { ok: false, message: "CLI 已在设置中禁用，无法测试凭据" };
+    }
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 60000);
+    try {
+      const adapter = this.app.vault.adapter as { getBasePath?: () => string; basePath?: string };
+      const cwd = adapter.getBasePath?.() ?? adapter.basePath ?? "";
+      const result = await runCliTask(
+        {
+          prompt: "只回复 OK",
+          sessionId: `atkanban-probe-${Date.now().toString(36)}`,
+          cwd,
+          auth: readCliAuth(this.secretStore()),
+          signal: controller.signal,
+        },
+        { cliPath: this.settings.cliPath },
+      );
+      if (timedOut) {
+        return { ok: false, message: "凭据测试超时（60 秒），请检查网络或 CLI 状态" };
+      }
+      if (result.error) {
+        return { ok: false, message: result.error };
+      }
+      return { ok: true, message: `凭据可用，CLI 正常返回（耗时 ${(result.durationMs / 1000).toFixed(1)}s）` };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async loadSettings(): Promise<void> {
     const data = (await this.loadData()) as { settings?: Record<string, unknown>; sessions?: unknown } | null;
     const raw: Record<string, unknown> = { ...(data?.settings ?? {}) };
@@ -251,6 +334,7 @@ export default class ObsidianWorkbenchPlugin extends Plugin implements Workbench
   async saveSettings(): Promise<void> {
     await this.saveData({ settings: this.settings, sessions: this.sessionCache });
     this.cli = detectCli(this.settings.cliPath);
+    this.compat = checkCliCompat(this.settings.cliPath);
   }
 
   openSource(ref: string): void {
@@ -288,6 +372,21 @@ class WorkbenchSettingTab extends PluginSettingTab {
         await this.plugin.saveSettings();
       }));
 
+    const compat = this.plugin.refreshCliCompat();
+    new Setting(containerEl)
+      .setName("CLI 兼容入口")
+      .setDesc(`${compat.summary}。仅适用于只带 lite-wb 包的 WorkBuddy 安装；入口文件位于 CLI 安装目录，应用更新后可能被移除，届时可重新写入`)
+      .addButton((b) => {
+        b.setButtonText("重新检测").onClick(() => this.display());
+        if (compat.needsRepair) {
+          b.setButtonText("修复 CLI 入口").setCta().onClick(() => {
+            const result = this.plugin.repairCliCompat();
+            new Notice(result.message, 8000);
+            this.display();
+          });
+        }
+      });
+
     const credentialStatus = this.plugin.getCliCredentialStatus();
     const storeNote = credentialStatus.available
       ? "凭据保存在系统密钥存储（Obsidian SecretStorage），不写入插件 data.json"
@@ -321,7 +420,7 @@ class WorkbenchSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("凭据保存")
-      .setDesc("保存后仅写入系统密钥存储；插件 data.json 与会话记录不包含凭据原文")
+      .setDesc("保存后仅写入系统密钥存储；插件 data.json 与会话记录不包含凭据原文。「测试凭据」会发起一次最小 CLI 请求验证是否可用，有效凭据下会消耗一次短模型调用")
       .addButton((b) => b
         .setButtonText("保存凭据")
         .setCta()
@@ -344,6 +443,13 @@ class WorkbenchSettingTab extends PluginSettingTab {
           }
           new Notice(`已保存：${saved.join("、")}`);
           this.display();
+        }))
+      .addButton((b) => b
+        .setButtonText("测试凭据")
+        .onClick(async () => {
+          new Notice("正在测试 CLI 凭据…");
+          const result = await this.plugin.probeCliCredentials();
+          new Notice(result.message, 8000);
         }))
       .addButton((b) => b
         .setButtonText("清除凭据")
